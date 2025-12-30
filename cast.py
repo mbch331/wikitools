@@ -1,14 +1,18 @@
 import argparse
-from bs4 import BeautifulSoup
 import csv
 import re
 from typing import TypedDict
+
+from bs4 import BeautifulSoup
+
+
 class CastRow(TypedDict):
     name: str
     imdb_id: str
     role: str
     alias: str
     uncredited: bool
+
 
 INPUT_HTML = "snippet.html"
 OUTPUT_CSV = "cast.csv"
@@ -20,6 +24,7 @@ wiki_flags: list[dict[str, bool]] = []
 # ---------------------------
 # Helpers
 # ---------------------------
+
 
 def extract_nm(href: str | None) -> str:
     if not href:
@@ -34,7 +39,7 @@ def split_name(full_name: str) -> tuple[str, str, str | None]:
         return full_name, "", None
 
     first = parts[0]
-    last = " ".join(parts[1:])   # ← altijd volledige achternaam
+    last = " ".join(parts[1:])  # ← altijd volledige achternaam
 
     rest = parts[1:]
 
@@ -59,7 +64,8 @@ def split_name(full_name: str) -> tuple[str, str, str | None]:
         sortkey = None
 
     return first, last, sortkey
-    
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--csv", action="store_true")
@@ -69,7 +75,7 @@ def main() -> None:
     parser.add_argument("--wiki-out", default="cast.wiki")
 
     args = parser.parse_args()
-    
+
     write_csv = args.csv or not args.wiki
     write_wiki = args.wiki or not args.csv
 
@@ -79,7 +85,6 @@ def main() -> None:
 
     with open(args.input, encoding="utf-8") as f:
         soup = BeautifulSoup(f, "html.parser")
-
 
     # ---------------------------
     # IMDb parsing
@@ -139,16 +144,17 @@ def main() -> None:
         if not alias:
             alias = name
 
-        rows.append({
-            "name": name,
-            "imdb_id": imdb_id,
-            "role": role,
-            "alias": alias,
-            "uncredited": uncredited,
-        })
+        rows.append(
+            {
+                "name": name,
+                "imdb_id": imdb_id,
+                "role": role,
+                "alias": alias,
+                "uncredited": uncredited,
+            }
+        )
 
         wiki_flags.append({"voice": voice})
-
 
     # ---------------------------
     # CSV output
@@ -159,16 +165,17 @@ def main() -> None:
             writer = csv.writer(f)
             writer.writerow(["Name", "IMDb id", "Role", "As", "Uncredited"])
             for row in rows:
-                writer.writerow([
-                    row["name"],
-                    row["imdb_id"],
-                    row["role"],
-                    row["alias"],
-                    row["uncredited"],
-                ])
+                writer.writerow(
+                    [
+                        row["name"],
+                        row["imdb_id"],
+                        row["role"],
+                        row["alias"],
+                        row["uncredited"],
+                    ]
+                )
 
         print(f"✅ CSV geschreven: {args.csv_out} ({len(rows)} rijen)")
-
 
     # ---------------------------
     # Wikipedia output
@@ -241,12 +248,12 @@ def main() -> None:
                     else:
                         f.write(f"|| [[{imdb_first}]]|| {role}{notes}\n")
 
-
             f.write("|}\n")
             if uncredited_note_written or voice_note_written:
                 f.write("\n{{references|group=noot}}\n")
 
         print(f"✅ Wikipedia-output geschreven: {OUTPUT_WIKI}")
+
 
 if __name__ == "__main__":
     main()
