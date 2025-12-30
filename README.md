@@ -1,5 +1,12 @@
 # IMDb cast parser voor Wikipedia / Wikidata
 
+![CI](https://bitbucket.org/mbch331/imdb_cast/addon/pipelines/home.svg)
+
+Parses IMDb cast lists and generates:
+
+- CSV output
+- Wikipedia-ready tables
+
 Dit script parseert een lokaal opgeslagen IMDb-castpagina (HTML) en genereert:
 
 - een **CSV-bestand** voor import in OpenRefine / Wikidata
