@@ -7,7 +7,7 @@ pipelines:
         caches:
           - pip
         script:
-          - pip install ruff==0.5.6 black==24.8.0 pytest
+          - pip install -r requirements.txt
           - ruff check .
           - black --check .
           - pytest
