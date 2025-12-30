@@ -3,10 +3,12 @@ image: python:3.12
 pipelines:
   default:
     - step:
-        name: Run tests
+        name: Lint & Test
         caches:
           - pip
         script:
-          - python -m pip install --upgrade pip
-          - pip install -r requirements.txt
-          - pytest -v
+          - pip install ruff==0.5.6 black==24.8.0 pytest
+          - ruff check .
+          - black --check .
+          - pytest
+
