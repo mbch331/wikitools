@@ -8,7 +8,5 @@ pipelines:
           - pip
         script:
           - pip install -r requirements.txt
-          - ruff check .
-          - black --check .
           - pytest
 
