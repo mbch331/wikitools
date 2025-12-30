@@ -1,8 +1,0 @@
-# Cast parser voor Wikidata/Wikipedia
-
-## Usage
-
-```bash
-python cast.py
-python cast.py --wiki
-python cast.py --csv
