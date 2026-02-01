@@ -8,7 +8,6 @@ pipelines:
           - pip
         script:
           - pip install -r requirements.txt
-          - ruff check .
-          - black --check .
-          - mypy .
+          - pip install pre-commit types-requests
+          - pre-commit run --all-files
           - pytest tests
