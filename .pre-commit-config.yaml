@@ -1,14 +1,15 @@
 repos:
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.14.14
-    hooks:
-      - id: ruff
-        args: ["--fix"]
-
   - repo: https://github.com/psf/black
     rev: 26.1.0
     hooks:
       - id: black
+        args: ["--quiet", "--diff"]
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.15.1
+    hooks:
+      - id: ruff
+        args: ["--quiet", "--fix"] # Ruff stil, past auto-fixes toe
 
   - repo: https://github.com/pre-commit/mirrors-mypy
     rev: v1.19.1
@@ -24,6 +25,10 @@ repos:
       - id: pytest
         name: Run pytest
         entry: pytest tests/
-        language: system
+        language: python
         pass_filenames: false
-
+        additional_dependencies:
+          - pytest
+          - python-dotenv
+          - requests
+          - click

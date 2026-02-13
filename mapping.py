@@ -6,7 +6,7 @@ from pathlib import Path
 
 class LanguageMapping:
     def __init__(self, path: Path) -> None:
-        self.path = path
+        self.path =  path
         self.path.parent.mkdir(exist_ok=True)
         self._mapping: dict[str, str] = self._load()
 
