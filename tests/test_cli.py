@@ -16,8 +16,10 @@ def mock_input(monkeypatch):
     monkeypatch.setattr("builtins.input", lambda prompt: "xx")
 
 
-def test_cli_dry_run(tmp_path, mock_wiki_client, mock_input):
+def test_cli_dry_run(tmp_path, mock_wiki_client, mock_input, wiki_credentials):
     import sys
+
+    user, password = wiki_credentials
 
     sys.argv = ["cli.py", "DummyPage", "--dry-run"]
 

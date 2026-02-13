@@ -13,11 +13,14 @@ pipelines:
           - pip
           - pre-commit
         script:
+          - pip install --upgrade pip
+          - pip install pre-commit
           - pip install -r requirements.txt
-          - pip install pre-commit pytest pytest-mock
+          - pip install pytest pytest-mock python-dotenv
           - pre-commit run --all-files
           - pytest tests
 
   environment:
+    # Dummy values voor VS Code / fallback
     WIKI_USER: "dummy_user"
     WIKI_PASS: "dummy_pass"
