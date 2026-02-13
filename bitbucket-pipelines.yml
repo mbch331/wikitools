@@ -1,15 +1,23 @@
+image: python:3.12
+
+definitions:
+  caches:
+    pip: ~/.cache/pip
+    pre-commit: ~/.cache/pre-commit
+
 pipelines:
   default:
     - step:
-        name: Run tests
-        image: python:3.12
+        name: Lint, Type & Test
         caches:
           - pip
+          - pre-commit
         script:
           - pip install -r requirements.txt
+          - pip install pre-commit pytest pytest-mock
           - pre-commit run --all-files
-        services:
-          - docker
+          - pytest tests
+
   environment:
     WIKI_USER: "dummy_user"
     WIKI_PASS: "dummy_pass"
