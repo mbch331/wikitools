@@ -1,0 +1,36 @@
+*.csv
+*.wiki
+.env
+*.html
+
+# Byte-compiled / cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Type checking / tooling
+.mypy_cache/
+.pytype/
+.pyright/
+
+# Test / coverage
+.coverage
+htmlcov/
+.pytest_cache/
+
+.vscode/
+# macOS
+.DS_Store
+
+# Linux
+*~
+
+# Windows
+Thumbs.db
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+*venv/

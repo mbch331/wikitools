@@ -1,0 +1,110 @@
+import pytest
+from pathlib import Path
+from fixer import normalize_language, Change, process_text
+from mapping import LanguageMapping
+
+
+def test_normalize_language_known(mapping):
+    assert normalize_language("English", mapping) == "en"
+    assert normalize_language("Nederlands", mapping) == "nl"
+
+
+def test_normalize_language_mul(mapping):
+    assert normalize_language("fr/nl", mapping) == "mul"
+    assert normalize_language("nl,fr", mapping) == "mul"
+
+
+def test_normalize_language_two_letter(mapping):
+    assert normalize_language("de", mapping) == "de"
+
+
+def test_normalize_language_unknown(mapping, tmp_path):
+    log_file = tmp_path / "log.txt"
+
+    def prompt(value):
+        return "xx"
+
+    result = normalize_language(
+        "Onbekend", mapping, prompt_callback=prompt, log_file=log_file
+    )
+    assert result == "xx"
+    assert log_file.read_text(encoding="utf-8") == "Onbekend -> xx\n"
+
+
+def test_process_text_changes(mapping, tmp_path):
+    text = (
+        "| taal = English\n"
+        "| language = fr/nl\n"
+        "| taal = \n"
+        "| taal     =     Nederlands"
+    )
+    log_file = tmp_path / "log.txt"
+
+    def prompt(value):
+        return "xx"
+
+    new_text, changes = process_text(
+        text, mapping, prompt_callback=lambda x: x, log_file=log_file
+    )
+
+    # Waarden correct genormaliseerd
+    assert "| taal = en" in new_text
+    assert "| language = mul" in new_text
+    assert "| taal = nl" in new_text
+
+    # Lege velden blijven ongewijzigd
+    assert "| taal =" in new_text
+
+    # Alleen echte veranderingen in changes
+    change_values = [(c.old, c.new) for c in changes]
+    assert ("English", "en") in change_values
+    assert ("fr/nl", "mul") in change_values
+    assert ("Nederlands", "nl") in change_values
+    assert all(isinstance(c, Change) for c in changes)
+
+
+def test_process_text_spacing(mapping, tmp_path):
+    # realistische sjabloonregels
+    text = "| taal     =     Nederlands\n| language = fr\n| taal = Duits|taal=English|kaas=goudse"
+    log_file = tmp_path / "log.txt"
+
+    new_text, changes = process_text(
+        text, mapping, prompt_callback=lambda x: x, log_file=log_file
+    )
+
+    # spacing correct: inline (taal en language op eigen regels, dus spacing blijft)
+    assert "| taal     =     nl" in new_text  # multiline → spacing behouden
+    assert "| language = fr" in new_text  # multiline → spacing behouden
+    assert "| taal = de" in new_text  # inline → spacing genormaliseerd
+    # inline → spacing genormaliseerd, extra parameter genegeerd
+    assert "|taal = en|kaas=goudse" in new_text
+
+
+def test_toonnl_ignored(mapping, tmp_path):
+    text = (
+        "| toonnl = \n"
+        "| toonnl =  iets\n"
+        "| taal = English\n"
+        "| toonnl =\n"
+        "| taal = Nederlands"
+    )
+    log_file = tmp_path / "log.txt"
+
+    def prompt(value):
+        return "xx"
+
+    new_text, changes = process_text(
+        text, mapping, prompt_callback=lambda x: x, log_file=log_file
+    )
+
+    # Controleer dat 'toonnl' exact hetzelfde blijft
+    assert "| toonnl =" in new_text
+    assert "| toonnl =  iets" in new_text
+    assert "| toonnl =" in new_text  # lege veld herhaald
+    # En dat 'taal' correct genormaliseerd wordt
+    assert "| taal = en" in new_text
+    assert "| taal = nl" in new_text
+    # Controleer dat alleen echte veranderingen in changes zitten (taal)
+    for c in changes:
+        assert c.old != c.new
+        assert "toonnl" not in c.old
