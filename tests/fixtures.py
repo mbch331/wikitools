@@ -7,11 +7,22 @@ import json
 
 @pytest.fixture
 def temp_mapping_file(tmp_path):
-    path = tmp_path / "mapping.json"
-    path.write_text(json.dumps({"English": "en", "Nederlands": "nl"}), encoding="utf-8")
-    return path
+    # Maak een tijdelijke mapping.json met bekende talen
+    mapping_file = tmp_path / "mapping.json"
+    mapping_file.write_text(
+        '{"English": "en", "Nederlands": "nl", "Frans": "fr", "Duits": "de"}',
+        encoding="utf-8",
+    )
+    return mapping_file
 
 
 @pytest.fixture
 def mapping(temp_mapping_file):
     return LanguageMapping(temp_mapping_file)
+
+
+@pytest.fixture(autouse=True)
+def mock_wikipedia_exists(monkeypatch):
+    monkeypatch.setattr(
+        "fixer.wikipedia_exists", lambda code: code in {"de", "en", "nl", "fr"}
+    )

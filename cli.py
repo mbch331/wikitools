@@ -6,6 +6,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from date_fixer import process_dates
 from fixer import process_text
 from mapping import LanguageMapping
 from wiki_client import WikiClient
@@ -52,11 +53,10 @@ def main() -> None:
 
     client = WikiClient(rate_limit_seconds=1.0, max_retries=3)
     mapping = LanguageMapping(MAPPING_FILE)
-
     username, password = load_credentials()
+
     print("🔐 Inloggen...")
     client.login(username, password)
-
     print("📥 Pagina ophalen...")
     old_text = client.get_page(args.title)
 
@@ -65,26 +65,63 @@ def main() -> None:
         mapping.add(value, new_code)
         return new_code
 
-    new_text, changes = process_text(
+    def date_prompt_callback(raw: str, article_url: str, history_url: str) -> str:
+        print(f"\n⚠️  Ongeldige datum: '{raw}'")
+        print(f"   Artikel:      {article_url}")
+        print(f"   Geschiedenis: {history_url}")
+        return input(
+            "   Voer correcte datum in (yyyymmdd, of leeg om over te slaan): "
+        ).strip()
+
+    new_text, lang_changes = process_text(
         old_text,
-        mapping=mapping,  # <- dit ontbrak
+        mapping=mapping,
         prompt_callback=prompt_callback,
         log_file=LOG_FILE,
     )
 
-    if not changes:
+    new_text, date_changes = process_dates(
+        new_text, prompt_callback=date_prompt_callback
+    )
+
+    if not lang_changes and not date_changes:
         print("✅ Geen wijzigingen nodig.")
         return
 
-    print("\n--- WIJZIGINGEN ---")
-    for c in changes:
-        print(f"{c.old} → {c.new}")
+    if lang_changes:
+        print("\n--- TAALWIJZIGINGEN ---")
+        for c in lang_changes:
+            print(f"  {c.old} → {c.new}")
+
+    if date_changes:
+        print("\n--- DATUMWIJZIGINGEN ---")
+        for dc in date_changes:
+            print(f"  {dc.old} → {dc.new}")
 
     print("\n--- DIFF ---")
-    diff = difflib.unified_diff(
-        old_text.splitlines(), new_text.splitlines(), lineterm=""
-    )
-    print("\n".join(diff))
+
+    matcher = difflib.SequenceMatcher(None, old_text, new_text)
+    opcodes = matcher.get_opcodes()
+
+    # Voeg aaneengesloten niet-equal blokken samen
+    merged: list[tuple[int, int, int, int]] = []
+    for tag, i1, i2, j1, j2 in opcodes:
+        if tag == "equal":
+            continue
+        if merged and i1 <= merged[-1][1] + 80:
+            # Dicht genoeg bij vorig blok → samenvoegen
+            prev_i1, _, prev_j1, _ = merged[-1]
+            merged[-1] = (prev_i1, i2, prev_j1, j2)
+        else:
+            merged.append((i1, i2, j1, j2))
+
+    context = 60
+    for i1, i2, j1, j2 in merged:
+        old_context = old_text[max(0, i1 - context) : i2 + context]
+        new_context = new_text[max(0, j1 - context) : j2 + context]
+        print(f"  oud:   ...{old_context}...")
+        print(f"  nieuw: ...{new_context}...")
+        print()
 
     if args.dry_run:
         print("\n🧪 Dry-run: geen wijzigingen opgeslagen.")

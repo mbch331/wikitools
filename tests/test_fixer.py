@@ -1,7 +1,6 @@
 import pytest
 from pathlib import Path
 from fixer import normalize_language, Change, process_text
-from mapping import LanguageMapping
 
 
 def test_normalize_language_known(mapping):
@@ -14,7 +13,7 @@ def test_normalize_language_mul(mapping):
     assert normalize_language("nl,fr", mapping) == "mul"
 
 
-def test_normalize_language_two_letter(mapping):
+def test_normalize_language_two_letter(mapping, monkeypatch):
     assert normalize_language("de", mapping) == "de"
 
 
@@ -108,3 +107,16 @@ def test_toonnl_ignored(mapping, tmp_path):
     for c in changes:
         assert c.old != c.new
         assert "toonnl" not in c.old
+
+
+def test_normalize_language_invalid_code(mapping, monkeypatch):
+    monkeypatch.setattr("fixer.wikipedia_exists", lambda code: False)
+
+    result = normalize_language("eb", mapping, prompt_callback=lambda v: "en")
+    assert result == "en"
+
+
+def test_normalize_language_valid_two_letter(mapping, monkeypatch):
+    monkeypatch.setattr("fixer.wikipedia_exists", lambda code: True)
+
+    assert normalize_language("nl", mapping) == "nl"
