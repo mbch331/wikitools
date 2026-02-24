@@ -34,3 +34,4 @@ venv/
 env/
 ENV/
 *venv/
+language_mapping_log.txt

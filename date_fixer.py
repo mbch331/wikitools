@@ -99,7 +99,7 @@ def _build_urls(taal: str, titel: str, oldid: str) -> tuple[str, str]:
     """
     Bouw de Wikipedia-artikellink en geschiedenislink op basis van templateparameters.
     """
-    lang = taal.strip() if taal else "en"
+    lang = taal.strip() if taal.strip() else "en"
     base = f"https://{lang}.wikipedia.org"
     title_encoded = titel.strip().replace(" ", "_") if titel else ""
 
@@ -123,7 +123,7 @@ def _extract_param(template_text: str, param: str) -> str:
 
 
 _TEMPLATE_PATTERN = re.compile(
-    r"(\{\{bronvermelding anderstalige wikipedia\b)"
+    r"(\{\{bronvermelding (?:anderstalige|nederlandstalige) wikipedia\b)"
     r"([^}]*?)"
     r"(\|\s*datum\s*=\s*)([^|}\s]*)"
     r"(\s*(?:\||\}\}))",
@@ -139,10 +139,21 @@ def process_dates(
 
     def replacer(match: re.Match) -> str:
         open_tag = match.group(1)
-        middle = match.group(2)  # alles tussen sjabloonnaam en |datum=
-        datum_prefix = match.group(3)  # '|datum='
-        raw = match.group(4)  # de datumwaarde zelf
-        suffix = match.group(5)  # '|' of '}}'
+        middle = match.group(2)
+        datum_prefix = match.group(3)
+        raw = match.group(4)
+        suffix = match.group(5)
+
+        template_text = match.group(0)
+        is_anderstalig = "anderstalige" in open_tag.lower()
+        taal = _extract_param(template_text, "taal")
+
+        if is_anderstalig and not taal.strip():
+            titel = _extract_param(template_text, "titel")
+            print(
+                f"⚠️  Ontbrekende taalparameter in sjabloon voor '{titel}' — handmatig controleren"
+            )
+            return match.group(0)
 
         normalized = normalize_date(raw)
 
