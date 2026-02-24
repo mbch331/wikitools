@@ -12,14 +12,18 @@ class LanguageMapping:
 
     def _load(self) -> dict[str, str]:
         if self.path.exists():
-            return json.loads(self.path.read_text(encoding="utf-8"))
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            # Migreer bestaande keys naar lowercase
+            return {k.lower(): v for k, v in data.items()}
         return {}
 
     def get(self, key: str) -> str | None:
-        return self._mapping.get(key)
+        return self._mapping.get(key.lower())
 
     def add(self, key: str, value: str) -> None:
-        self._mapping[key] = value
+        if (len(key)) <= 1:
+            return
+        self._mapping[key.lower()] = value
         self.path.write_text(
             json.dumps(self._mapping, ensure_ascii=False, indent=2), encoding="utf-8"
         )

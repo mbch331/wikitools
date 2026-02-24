@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import difflib
 from pathlib import Path
+from urllib.parse import unquote
 
 from dotenv import load_dotenv
 
@@ -21,7 +22,7 @@ def extract_title(input_str: str) -> str:
         # Haal alles na '/wiki/'
         parts = input_str.split("/wiki/")
         if len(parts) == 2:
-            return parts[1]
+            return unquote(parts[1])
         else:
             raise ValueError("Kan titel niet extraheren uit URL")
     return input_str

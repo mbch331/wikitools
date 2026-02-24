@@ -24,23 +24,27 @@ def normalize_language(
     log_file: Path | None = None,
 ) -> str:
     original = value.strip()
-    if original == "":
-        return original
+    normalized_lower = original.lower()
 
-    if re.search(r"[,/]", original):
+    if normalized_lower == "":
+        return normalized_lower
+
+    if re.search(r"[,/]", normalized_lower):
         return "mul"
 
-    match = re.match(r"^([a-z]{2})-[A-Z]{2}$", original)
+    match = re.match(r"^([a-z]{2})-[a-z]{2}$", normalized_lower)
     if match:
         return match.group(1)
 
-    if original == "mul":
+    if normalized_lower == "mul":
         return "mul"
 
-    if re.match(r"^[a-z]{2,3}$", original) and wikipedia_exists(original):
-        return original
+    if re.match(r"^[a-z]{2,3}$", normalized_lower) and wikipedia_exists(
+        normalized_lower
+    ):
+        return normalized_lower
 
-    mapped = mapping.get(original)
+    mapped = mapping.get(normalized_lower) or mapping.get(original)
     if mapped:
         return mapped
 
