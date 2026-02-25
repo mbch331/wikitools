@@ -62,7 +62,11 @@ def main() -> None:
     old_text = client.get_page(args.title)
 
     def prompt_callback(value: str) -> str:
-        new_code = input(f"Onbekende taal '{value}', geef 2-lettercode: ").strip()
+        new_code = input(
+            f"Onbekende taal '{value}', geef 2-lettercode (of 's' om over te slaan): "
+        ).strip()
+        if new_code.lower() == "s":
+            return value  # origineel teruggeven, geen wijziging
         mapping.add(value, new_code)
         return new_code
 

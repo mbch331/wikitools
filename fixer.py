@@ -24,6 +24,13 @@ def normalize_language(
     log_file: Path | None = None,
 ) -> str:
     original = value.strip()
+    if re.search(r"[^a-zA-Z\-,/]", original):
+        if prompt_callback is None:
+            raise ValueError(f"Ongeldige taalwaarde: {original}")
+        new_code = prompt_callback(original)
+        if new_code == original or new_code.lower() == "s":
+            return original
+        return new_code
     normalized_lower = original.lower()
 
     if normalized_lower == "":
@@ -52,11 +59,21 @@ def normalize_language(
         raise ValueError(f"Onbekende taalwaarde: {original}")
 
     new_code = prompt_callback(original)
-    if log_file:
-        mode = "a" if log_file.exists() else "w"
-        with log_file.open(mode, encoding="utf-8") as f:
-            f.write(f"{original} -> {new_code}\n")
-    mapping.add(original, new_code)
+    if new_code == original or new_code.lower() == "s":
+        return original
+
+    # Is het een geldige taalcode? Dan mapping + log
+    if re.match(r"^[a-z]{2,3}$", new_code.lower()) and wikipedia_exists(
+        new_code.lower()
+    ):
+        if log_file:
+            mode = "a" if log_file.exists() else "w"
+            with log_file.open(mode, encoding="utf-8") as f:
+                f.write(f"{original} -> {new_code}\n")
+        mapping.add(original, new_code)
+        return new_code.lower()
+
+    # Anders: directe syntaxfix, niet in mapping
     return new_code
 
 

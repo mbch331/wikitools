@@ -17,7 +17,10 @@ def test_normalize_language_two_letter(mapping, monkeypatch):
     assert normalize_language("de", mapping) == "de"
 
 
-def test_normalize_language_unknown(mapping, tmp_path):
+def test_normalize_language_unknown(mapping, tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "fixer.wikipedia_exists", lambda code: code in {"de", "en", "nl", "fr", "xx"}
+    )
     log_file = tmp_path / "log.txt"
 
     def prompt(value):
@@ -120,3 +123,36 @@ def test_normalize_language_valid_two_letter(mapping, monkeypatch):
     monkeypatch.setattr("fixer.wikipedia_exists", lambda code: True)
 
     assert normalize_language("nl", mapping) == "nl"
+
+
+def test_normalize_language_plus_wikitext(mapping):
+    text = 'en"via=testresult.nl'
+
+    def prompt(value):
+        return "en|via=testresult.nl"
+
+    result = normalize_language(text, mapping, prompt_callback=prompt)
+    assert result == "en|via=testresult.nl"
+    assert mapping.get('en"via=testresult.nl') is None
+
+
+def test_skip_test_with_garbage(mapping):
+    text = "jflijerl;jferjilj"
+
+    def prompt(value):
+        return "s"
+
+    result = normalize_language(text, mapping, prompt_callback=prompt)
+    assert result == text
+    assert mapping.get(text) is None
+
+
+def test_skip_test_no_garbage(mapping):
+    text = "geen"
+
+    def prompt(value):
+        return "s"
+
+    result = normalize_language(text, mapping, prompt_callback=prompt)
+    assert result == text
+    assert mapping.get(text) is None
