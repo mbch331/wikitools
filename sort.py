@@ -18,6 +18,9 @@ WIKIDATA_API = "https://www.wikidata.org/w/api.php"
 
 def login(session: requests.Session) -> None:
     """Log in bij Wikidata met credentials uit .env."""
+    if USERNAME is None or PASSWORD is None:
+        raise Exception("Inloggegevens ontbreken")
+
     resp = session.get(
         WIKIDATA_API,
         params={"action": "query", "meta": "tokens", "type": "login", "format": "json"},

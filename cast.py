@@ -1,9 +1,17 @@
+#!/usr/bin/env python3
+# cast.py
+
 import argparse
 import csv
 import re
-from typing import TypedDict
+from pathlib import Path
+from typing import Dict, List, TypedDict
 
 from bs4 import BeautifulSoup
+
+# ---------------------------
+# Types
+# ---------------------------
 
 
 class CastRow(TypedDict):
@@ -13,13 +21,6 @@ class CastRow(TypedDict):
     alias: str
     uncredited: bool
 
-
-INPUT_HTML = "snippet.html"
-OUTPUT_CSV = "cast.csv"
-OUTPUT_WIKI = "cast.wiki"
-
-rows: list[CastRow] = []
-wiki_flags: list[dict[str, bool]] = []
 
 # ---------------------------
 # Helpers
@@ -35,66 +36,49 @@ def extract_nm(href: str | None) -> str:
 
 def split_name(full_name: str) -> tuple[str, str, str | None]:
     parts = full_name.split()
-    if len(parts) < 2:
-        return full_name, "", None
+    if not parts:
+        return "", "", None
+    if len(parts) == 1:
+        return parts[0], "", None
 
     first = parts[0]
-    last = " ".join(parts[1:])  # ← altijd volledige achternaam
+    last_parts = parts[1:]
+    last = " ".join(last_parts)
 
-    rest = parts[1:]
-
-    # bepaal eerste hoofdletterwoord
-    start = None
-    for i, p in enumerate(rest):
-        if p[0].isupper():
-            start = i
-            break
-
-    # geen hoofdletter → geen sortkey
+    # zoek eerste hoofdletter in rest
+    start = next((i for i, p in enumerate(last_parts) if p[0].isupper()), None)
     if start is None:
         return first, last, None
 
-    tussen = rest[:start]
-    kern = rest[start:]
+    tussen = last_parts[:start]
+    kern = last_parts[start:]
 
-    # sortkey alleen als er lowercase tussenvoegsels zijn
-    if any(p[0].islower() for p in tussen):
-        sortkey = f"{' '.join(kern)}, {first} {' '.join(tussen)}"
-    else:
-        sortkey = None
-
+    sortkey = (
+        f"{' '.join(kern)}, {first} {' '.join(tussen)}"
+        if any(p[0].islower() for p in tussen)
+        else None
+    )
     return first, last, sortkey
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--csv", action="store_true")
-    parser.add_argument("--wiki", action="store_true")
-    parser.add_argument("--input", default="snippet.html")
-    parser.add_argument("--csv-out", default="cast.csv")
-    parser.add_argument("--wiki-out", default="cast.wiki")
+def default_sort_name(first: str, last: str) -> str:
+    parts = last.split() if last else []
+    return f"{parts[-1]}, {first}" if parts else first
 
-    args = parser.parse_args()
 
-    write_csv = args.csv or not args.wiki
-    write_wiki = args.wiki or not args.csv
+# ---------------------------
+# Parsing HTML
+# ---------------------------
 
-    # ---------------------------
-    # HTML inlezen
-    # ---------------------------
 
-    with open(args.input, encoding="utf-8") as f:
-        soup = BeautifulSoup(f, "html.parser")
-
-    # ---------------------------
-    # IMDb parsing
-    # ---------------------------
+def parse_html(html: str) -> tuple[List[CastRow], List[Dict[str, bool]]]:
+    soup = BeautifulSoup(html, "html.parser")
+    rows: List[CastRow] = []
+    wiki_flags: List[Dict[str, bool]] = []
 
     for li in soup.find_all("li"):
         actor_a = li.find(
-            "a",
-            href=re.compile(r"^/name/nm"),
-            attrs={"aria-label": False},
+            "a", href=re.compile(r"^/name/nm"), attrs={"aria-label": False}
         )
         role_a = li.find("a", href=re.compile(r"/characters/"))
 
@@ -102,18 +86,13 @@ def main() -> None:
             continue
 
         # Naam
-        name = actor_a.get_text(strip=True)
-        if not name:
-            aria = actor_a.get("aria-label")
-            if isinstance(aria, str):
-                name = aria.strip()
+        name = actor_a.get_text(strip=True) or actor_a.get("aria-label", "").strip()
         if not name:
             continue
 
         # IMDb ID
         href_raw = actor_a.get("href")
-        href: str | None = href_raw if isinstance(href_raw, str) else None
-        imdb_id = extract_nm(href)
+        imdb_id = extract_nm(href_raw if isinstance(href_raw, str) else None)
 
         # Rol
         role = role_a.get_text(strip=True)
@@ -128,16 +107,13 @@ def main() -> None:
             for sib in role_container.find_next_siblings():
                 if sib.name != "span":
                     continue
-
                 txt = sib.get_text(strip=True)
-
-                if "uncredited" in txt.lower():
+                txt_lower = txt.lower()
+                if "uncredited" in txt_lower:
                     uncredited = True
-
-                if "voice" in txt.lower():
+                if "voice" in txt_lower:
                     voice = True
-
-                m = re.search(r"\(as\s+([^)]+)\)", txt, flags=re.I)
+                m = re.search(r"\(as\s+([^)]+)\)", txt, re.IGNORECASE)
                 if m:
                     alias = m.group(1)
 
@@ -153,107 +129,131 @@ def main() -> None:
                 "uncredited": uncredited,
             }
         )
-
         wiki_flags.append({"voice": voice})
 
-    # ---------------------------
-    # CSV output
-    # ---------------------------
+    return rows, wiki_flags
 
-    if write_csv:
-        with open(args.csv_out, "w", newline="", encoding="utf-8") as f:
-            writer = csv.writer(f)
-            writer.writerow(["Name", "IMDb id", "Role", "As", "Uncredited"])
-            for row in rows:
-                writer.writerow(
-                    [
-                        row["name"],
-                        row["imdb_id"],
-                        row["role"],
-                        row["alias"],
-                        row["uncredited"],
-                    ]
-                )
 
-        print(f"✅ CSV geschreven: {args.csv_out} ({len(rows)} rijen)")
+# ---------------------------
+# CSV Output
+# ---------------------------
 
-    # ---------------------------
-    # Wikipedia output
-    # ---------------------------
 
+def write_csv(rows: List[CastRow], path: str | Path) -> None:
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(["Name", "IMDb id", "Role", "As", "Uncredited"])
+        for row in rows:
+            writer.writerow(
+                [
+                    row["name"],
+                    row["imdb_id"],
+                    row["role"],
+                    row["alias"],
+                    row["uncredited"],
+                ]
+            )
+
+
+# ---------------------------
+# Wikipedia Output
+# ---------------------------
+
+
+def write_wiki(
+    rows: List[CastRow], wiki_flags: List[Dict[str, bool]], path: str | Path
+) -> None:
     uncredited_note_written = False
     voice_note_written = False
 
-    if write_wiki:
-        with open(args.wiki_out, "w", encoding="utf-8") as f:
-            for row, flags in zip(rows, wiki_flags):
-                name = row["name"]
-                alias = row["alias"]
-                role = row["role"]
-                uncredited = row["uncredited"]
+    with open(path, "w", encoding="utf-8") as f:
+        for row, flags in zip(rows, wiki_flags):
+            name = row["name"]
+            alias = row["alias"]
+            role = row["role"]
+            uncredited = row["uncredited"]
+            voice = flags["voice"]
 
-                voice = flags["voice"]
+            imdb_first, imdb_last, imdb_sort = split_name(name)
+            notes = ""
 
-                imdb_first, imdb_last, imdb_sort = split_name(name)
-
-                notes = ""
-
-                if uncredited:
-                    if not uncredited_note_written:
-                        notes += ' <ref name="uncredited" group="noot">niet vermeld op aftiteling</ref>'
-                        uncredited_note_written = True
-                    else:
-                        notes += ' <ref name="uncredited" group="noot" />'
-
-                if voice:
-                    if not voice_note_written:
-                        notes += ' <ref name="voice" group="noot">stemrol</ref>'
-                        voice_note_written = True
-                    else:
-                        notes += ' <ref name="voice" group="noot" />'
-
-                f.write("|-\n")
-
-                # Alias
-                if alias and alias != name:
-                    a_first, a_last, a_sort = split_name(alias)
-                    default_sort = f"{a_last.split()[-1]}, {a_first}"
-
-                    # forceer sortkey bij tussenvoegsels
-                    if any(p[0].islower() for p in a_last.split()):
-                        default_sort = ""
-
-                    if a_sort and a_sort != default_sort:
-                        f.write(
-                            f"|| {{{{SortNaam|{a_first}|{a_last}|{name}|4={a_sort}}}}}|| {role}{notes}\n"
-                        )
-                    else:
-                        f.write(
-                            f"|| {{{{SortNaam|{a_first}|{a_last}|{name}}}}}|| {role}{notes}\n"
-                        )
-
-                # Geen alias
+            if uncredited:
+                if not uncredited_note_written:
+                    notes += ' <ref name="uncredited" group="noot">niet vermeld op aftiteling</ref>'
+                    uncredited_note_written = True
                 else:
-                    if imdb_last:
-                        default_sort = f"{imdb_last.split()[-1]}, {imdb_first}"
+                    notes += ' <ref name="uncredited" group="noot" />'
+            if voice:
+                if not voice_note_written:
+                    notes += ' <ref name="voice" group="noot">stemrol</ref>'
+                    voice_note_written = True
+                else:
+                    notes += ' <ref name="voice" group="noot" />'
 
-                        if imdb_sort and imdb_sort != default_sort:
-                            f.write(
-                                f"|| {{{{SortNaam|{imdb_first}|{imdb_last}|4={imdb_sort}}}}}|| {role}{notes}\n"
-                            )
-                        else:
-                            f.write(
-                                f"|| {{{{SortNaam|{imdb_first}|{imdb_last}}}}}|| {role}{notes}\n"
-                            )
-                    else:
-                        f.write(f"|| [[{imdb_first}]]|| {role}{notes}\n")
+            f.write("|-\n")
 
-            f.write("|}\n")
-            if uncredited_note_written or voice_note_written:
-                f.write("\n{{references|group=noot}}\n")
+            if alias and alias != name:
+                a_first, a_last, a_sort = split_name(alias)
+                default_sort = default_sort_name(a_first, a_last)
 
-        print(f"✅ Wikipedia-output geschreven: {OUTPUT_WIKI}")
+                if a_sort and a_sort != default_sort:
+                    f.write(
+                        f"|| {{{{SortNaam|{a_first}|{a_last}|{name}|4={a_sort}}}}}|| {role}{notes}||\n"
+                    )
+                else:
+                    f.write(
+                        f"|| {{{{SortNaam|{a_first}|{a_last}|{name}}}}}|| {role}{notes}||\n"
+                    )
+            else:
+                default_sort = default_sort_name(imdb_first, imdb_last)
+                if imdb_sort and imdb_sort != default_sort:
+                    f.write(
+                        f"|| {{{{SortNaam|{imdb_first}|{imdb_last}|4={imdb_sort}}}}}|| {role}{notes}||\n"
+                    )
+                else:
+                    f.write(
+                        f"|| {{{{SortNaam|{imdb_first}|{imdb_last}}}}}|| {role}{notes}||\n"
+                    )
 
+        f.write("|}\n")
+        if uncredited_note_written or voice_note_written:
+            f.write("\n{{references|group=noot}}\n")
+
+
+# ---------------------------
+# CLI
+# ---------------------------
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--csv", action="store_true")
+    parser.add_argument("--wiki", action="store_true")
+    parser.add_argument("--input", default="snippet.html")
+    parser.add_argument("--csv-out", default="cast.csv")
+    parser.add_argument("--wiki-out", default="cast.wiki")
+    args = parser.parse_args()
+
+    write_csv_flag = args.csv or not args.wiki
+    write_wiki_flag = args.wiki or not args.csv
+
+    with open(args.input, encoding="utf-8") as f:
+        html = f.read()
+
+    rows, wiki_flags = parse_html(html)
+
+    if write_csv_flag:
+        write_csv(rows, args.csv_out)
+        print(f"✅ CSV geschreven: {args.csv_out} ({len(rows)} rijen)")
+
+    if write_wiki_flag:
+        write_wiki(rows, wiki_flags, args.wiki_out)
+        print(f"✅ Wikipedia-output geschreven: {args.wiki_out}")
+
+
+# ---------------------------
+# Entry point
+# ---------------------------
 
 if __name__ == "__main__":
     main()

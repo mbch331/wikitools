@@ -1,11 +1,16 @@
 image: python:3.12
 
+definitions:
+  caches:
+    pre-commit: ~/.cache/pre-commit
+
 pipelines:
   default:
     - step:
         name: Lint, Type & Test
         caches:
           - pip
+          - pre-commit
         script:
           - pip install -r requirements.txt
           - pip install pre-commit pytest

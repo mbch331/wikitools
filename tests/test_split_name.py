@@ -34,3 +34,10 @@ from cast import split_name
 )
 def test_split_name(full_name, expected):
     assert split_name(full_name) == expected
+
+
+def test_single_name_no_crash():
+    first, last, sort = split_name("Cleo")
+    # simuleer wikipedia output logica
+    parts = last.split() if last else []
+    assert (parts[-1] if parts else "") == ""
