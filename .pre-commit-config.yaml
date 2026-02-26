@@ -32,3 +32,4 @@ repos:
           - pytest-mock
           - python-dotenv
           - requests
+          - beautifulsoup4
