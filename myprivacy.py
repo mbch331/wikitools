@@ -13,7 +13,7 @@ DPG_DOMAIN_MAP = {
     "pzc.nl": "[[Provinciale Zeeuwse Courant|PZC]]",
     "gelderlander.nl": "[[De Gelderlander]]",
     "parool.nl": "[[Het Parool]]",
-    "trouw.nl": "[[Trouw]]",
+    "trouw.nl": "[[Trouw (krant)|Trouw]]",
     "volkskrant.nl": "[[de Volkskrant]]",
     "hln.be": "[[Het Laatste Nieuws]]",
     "demorgen.be": "[[De Morgen]]",
@@ -121,17 +121,28 @@ def extract_article_metadata(article_url: str) -> dict:
 
     author_tag = soup.find("meta", attrs={"name": "author"})
     if author_tag and (content := get_str_attr(author_tag, "content")):
-        metadata["auteur"] = content
+        metadata["auteur"] = remove_prefix(content, "door ")
     else:
         author_div = soup.find(attrs={"data-content-type": "AUTHOR"})
         if author_div and (text := author_div.get_text(strip=True)):
-            metadata["auteur"] = text
+            metadata["auteur"] = remove_prefix(text, "door ")
 
     date_tag = soup.find("meta", property="article:published_time")
     if date_tag and (content := get_str_attr(date_tag, "content")):
         metadata["datum"] = normalize_date(content)
 
     return metadata
+
+
+def remove_prefix(text: str, prefix: str | list[str]) -> str:
+    if isinstance(prefix, list):
+        for p in prefix:
+            if text.startswith(p):
+                return text[len(p) :]
+        return text
+    if text.startswith(prefix):
+        return text[len(prefix) :]
+    return text
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ from myprivacy import (
     get_wiki_newspaper_name,
     strip_tracking_params,
     get_domain,
+    remove_prefix,
 )
 import pytest
 
@@ -63,3 +64,15 @@ def test_get_domainname():
     result = get_domain(url)
 
     assert result == "tubantia.nl"
+
+
+def test_remove_prefix():
+    text = "door Jan Jansen"
+    result = remove_prefix(text, "door ")
+    assert result == "Jan Jansen"
+
+
+def test_remove_prefix_list():
+    text = "van Jan Jansen"
+    result = remove_prefix(text, ["van ", "door ", "auteur:"])
+    assert result == "Jan Jansen"
