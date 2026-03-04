@@ -6,6 +6,7 @@ from fixer import normalize_language, Change, process_text
 def test_normalize_language_known(mapping):
     assert normalize_language("English", mapping) == "en"
     assert normalize_language("Nederlands", mapping) == "nl"
+    assert normalize_language("Türkçe", mapping) == "tr"
 
 
 def test_normalize_language_mul(mapping):

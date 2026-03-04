@@ -24,6 +24,13 @@ def normalize_language(
     log_file: Path | None = None,
 ) -> str:
     original = value.strip()
+
+    # Check mapping FIRST, before regex validation.
+    # This handles valid names like "Türkçe" that contain non-ASCII characters.
+    mapped_early = mapping.get(original.lower()) or mapping.get(original)
+    if mapped_early:
+        return mapped_early
+
     if re.search(r"[^a-zA-Z\-,/]", original):
         if prompt_callback is None:
             raise ValueError(f"Ongeldige taalwaarde: {original}")
@@ -31,6 +38,7 @@ def normalize_language(
         if new_code == original or new_code.lower() == "s":
             return original
         return new_code
+
     normalized_lower = original.lower()
 
     if normalized_lower == "":
