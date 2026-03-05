@@ -123,10 +123,10 @@ def test_normalize_date_month_day_swapped():
     )  # kan zowel 10 januari als 1 oktober zijn
 
 
-def test_normalize_date_future():
-    future_date = (
-        str(datetime.now().year + 1)
-        + str(datetime.now().day)
-        + str(datetime.now().month)
+def test_process_dates_future():
+    future_date = (datetime.now().replace(year=datetime.now().year + 1)).strftime(
+        "%Y%m%d"
     )
-    assert normalize_date(future_date) is None
+    template = f"{{{{bronvermelding nederlandstalige wikipedia|datum={future_date}|titel=Test}}}}"
+    _, changes = process_dates(template)
+    assert changes == []

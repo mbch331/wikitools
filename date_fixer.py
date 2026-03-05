@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import date
 from typing import Callable
 
 DUTCH_MONTHS = {
@@ -26,8 +27,14 @@ class DateChange:
     new: str
 
 
-def _valid(y: int, m: int, d: int) -> bool:
-    return 1800 <= y <= 2100 and 1 <= m <= 12 and 1 <= d <= 31
+def _valid_date(y: int, m: int, d: int) -> bool:
+    if y < 1800:
+        return False
+    try:
+        date(y, m, d)
+        return True
+    except ValueError:
+        return False
 
 
 def parse_date(value: str) -> tuple[int, int, int] | None:
@@ -35,26 +42,26 @@ def parse_date(value: str) -> tuple[int, int, int] | None:
 
     if re.match(r"^\d{8}$", v):
         y, m, d = int(v[:4]), int(v[4:6]), int(v[6:8])
-        if _valid(y, m, d):
+        if _valid_date(y, m, d):
             return y, m, d
 
     m1 = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", v)
     if m1:
         y, m, d = int(m1.group(1)), int(m1.group(2)), int(m1.group(3))
-        if _valid(y, m, d):
+        if _valid_date(y, m, d):
             return y, m, d
 
     m2 = re.match(r"^(\d{1,2})-(\d{1,2})-(\d{4})$", v)
     if m2:
         d, m, y = int(m2.group(1)), int(m2.group(2)), int(m2.group(3))
-        if _valid(y, m, d):
+        if _valid_date(y, m, d):
             return y, m, d
 
     m3 = re.match(r"^(\d{1,2})\s+([a-z]+)\s+(\d{4})$", v.lower())
     if m3:
         d, month_name, y = int(m3.group(1)), m3.group(2), int(m3.group(3))
         month_num = DUTCH_MONTHS.get(month_name)
-        if month_num and _valid(y, month_num, d):
+        if month_num and _valid_date(y, month_num, d):
             return y, month_num, d
 
     # Kapotte yyyymmdd-varianten: alleen 7 of 9 cijfers, NIET 6
@@ -62,7 +69,7 @@ def parse_date(value: str) -> tuple[int, int, int] | None:
     m4 = re.match(r"^(\d{4})0*(\d{1,2})0*(\d{1,2})$", v)
     if m4 and len(v) == 7:
         y, m, d = int(m4.group(1)), int(m4.group(2)), int(m4.group(3))
-        if _valid(y, m, d):
+        if _valid_date(y, m, d):
             return y, m, d
 
     # 9 cijfers: yyyy0mmdd of yyyymm0dd — alleen als uniek geldig
@@ -71,13 +78,13 @@ def parse_date(value: str) -> tuple[int, int, int] | None:
     m5 = re.match(r"^(\d{4})0(\d{2})(\d{2})$", v)  # yyyy0mmdd
     if m5:
         y5, m5g, d5 = int(m5.group(1)), int(m5.group(2)), int(m5.group(3))
-        if _valid(y5, m5g, d5):
+        if _valid_date(y5, m5g, d5):
             candidates.append((y5, m5g, d5))
 
     m6 = re.match(r"^(\d{4})(\d{2})0(\d{2})$", v)  # yyyymm0dd
     if m6:
         y6, m6g, d6 = int(m6.group(1)), int(m6.group(2)), int(m6.group(3))
-        if _valid(y6, m6g, d6):
+        if _valid_date(y6, m6g, d6):
             candidates.append((y6, m6g, d6))
 
     if len(candidates) == 1:
@@ -87,7 +94,7 @@ def parse_date(value: str) -> tuple[int, int, int] | None:
     # Omgewisselde dag/maand in yyyyddmm: alleen als dag-positie > 12 (eenduidig)
     if re.match(r"^\d{8}$", v):
         y, p1, p2 = int(v[:4]), int(v[4:6]), int(v[6:8])
-        if p1 > 12 and 1 <= p2 <= 12 and _valid(y, p2, p1):
+        if p1 > 12 and 1 <= p2 <= 12 and _valid_date(y, p2, p1):
             return y, p2, p1
 
     return None
@@ -162,6 +169,12 @@ def process_dates(
             return match.group(0)
 
         normalized = normalize_date(raw)
+
+        if normalized is not None:
+            # Toekomstige datums zijn ongeldig op Wikipedia
+            y, m, d = int(normalized[:4]), int(normalized[4:6]), int(normalized[6:8])
+            if date(y, m, d) > date.today():
+                normalized = None
 
         if normalized is not None:
             if normalized == raw.strip():
