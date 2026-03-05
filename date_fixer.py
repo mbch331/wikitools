@@ -84,6 +84,12 @@ def parse_date(value: str) -> tuple[int, int, int] | None:
         return candidates[0]
         # len == 0: ongeldig, len == 2: ambigu → beide gevallen None
 
+    # Omgewisselde dag/maand in yyyyddmm: alleen als dag-positie > 12 (eenduidig)
+    if re.match(r"^\d{8}$", v):
+        y, p1, p2 = int(v[:4]), int(v[4:6]), int(v[6:8])
+        if p1 > 12 and 1 <= p2 <= 12 and _valid(y, p2, p1):
+            return y, p2, p1
+
     return None
 
 

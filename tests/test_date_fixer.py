@@ -112,3 +112,11 @@ def test_normalize_date_nine_digits_yyyy0mmdd():
 
 def test_normalize_date_nine_digits_yyyy0mmdd_ambigous():
     assert normalize_date("202601001") is None
+
+
+def test_normalize_data_month_year_swapped():
+    assert normalize_date("20262802") == "20260228"
+    assert normalize_date("20262813") is None  # maand 13 bestaat niet
+    assert (
+        normalize_date("20261001") == "20261001"
+    )  # kan zowel 10 januari als 1 oktober zijn
