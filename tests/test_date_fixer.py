@@ -1,5 +1,6 @@
 import pytest
 from date_fixer import normalize_date, parse_date, process_dates, DateChange
+from datetime import datetime
 
 # --- normalize_date ---
 
@@ -114,9 +115,18 @@ def test_normalize_date_nine_digits_yyyy0mmdd_ambigous():
     assert normalize_date("202601001") is None
 
 
-def test_normalize_data_month_year_swapped():
+def test_normalize_date_month_day_swapped():
     assert normalize_date("20262802") == "20260228"
     assert normalize_date("20262813") is None  # maand 13 bestaat niet
     assert (
         normalize_date("20261001") == "20261001"
     )  # kan zowel 10 januari als 1 oktober zijn
+
+
+def test_normalize_date_future():
+    future_date = (
+        str(datetime.now().year + 1)
+        + str(datetime.now().day)
+        + str(datetime.now().month)
+    )
+    assert normalize_date(future_date) is None
