@@ -87,6 +87,12 @@ def parse_date(value: str) -> tuple[int, int, int] | None:
         if _valid_date(y6, m6g, d6):
             candidates.append((y6, m6g, d6))
 
+    m7 = re.match(r"^(\d{4})/(\d{2})/(\d{2})$", v)
+    if m7:
+        y, m, d = int(m7.group(1)), int(m7.group(2)), int(m7.group(3))
+        if _valid_date(y, m, d):
+            return y, m, d
+
     if len(candidates) == 1:
         return candidates[0]
         # len == 0: ongeldig, len == 2: ambigu → beide gevallen None

@@ -140,3 +140,7 @@ def test_process_dates_future():
 
 def test_normalize_spaces_in_dates():
     assert normalize_date_spacing("2026 - 03 - 09") == "2026-03-09"
+
+
+def test_parse_date_slash():
+    assert parse_date("1897/02/05") == (1897, 2, 5)
