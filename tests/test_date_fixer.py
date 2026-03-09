@@ -1,5 +1,11 @@
 import pytest
-from date_fixer import normalize_date, parse_date, process_dates, DateChange
+from date_fixer import (
+    normalize_date,
+    parse_date,
+    process_dates,
+    DateChange,
+    normalize_date_spacing,
+)
 from datetime import datetime
 
 # --- normalize_date ---
@@ -130,3 +136,7 @@ def test_process_dates_future():
     template = f"{{{{bronvermelding nederlandstalige wikipedia|datum={future_date}|titel=Test}}}}"
     _, changes = process_dates(template)
     assert changes == []
+
+
+def test_normalize_spaces_in_dates():
+    assert normalize_date_spacing("2026 - 03 - 09") == "2026-03-09"

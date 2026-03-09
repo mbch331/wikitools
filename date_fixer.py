@@ -100,11 +100,13 @@ def parse_date(value: str) -> tuple[int, int, int] | None:
     return None
 
 
-def normalize_date(value: str) -> str | None:
+def normalize_date(value: str, fmt: str = "yyyymmdd") -> str | None:
     result = parse_date(value)
     if result is None:
         return None
     y, m, d = result
+    if fmt == "yyyy-mm-dd":
+        return f"{y:04d}-{m:02d}-{d:02d}"
     return f"{y:04d}{m:02d}{d:02d}"
 
 
@@ -138,10 +140,28 @@ def _extract_param(template_text: str, param: str) -> str:
 _TEMPLATE_PATTERN = re.compile(
     r"(\{\{bronvermelding (?:anderstalige|nederlandstalige) wikipedia\b)"
     r"([^}]*?)"
-    r"(\|\s*datum\s*=\s*)([^|}\s]*)"
+    r"(\|\s*datum\s*=\s*)([^|}]*?)"
     r"(\s*(?:\||\}\}))",
     re.IGNORECASE,
 )
+
+_CITEER_PATTERN = re.compile(
+    r"(\{\{[Cc]ite(er)?\s+\w+)(.*?)(\}\})",
+    re.IGNORECASE | re.DOTALL,
+)
+
+_CITEER_DATUM_PARAM = re.compile(
+    r"(\|\s*(?:datum|bezochtdatum|archiefdatum)\s*=\s*)([^|}]*?)(\s*(?=\||\}\}))",
+    re.IGNORECASE,
+)
+
+
+def normalize_date_spacing(text: str) -> str:
+    """
+    Verwijdert spaties rondom mintekens in datums binnen citeersjablonen.
+    Voorbeeld: 2023 - 10 - 03 → 2023-10-03
+    """
+    return re.sub(r"\b(\d{4})\s*-\s*(\d{2})\s*-\s*(\d{2})\b", r"\1-\2-\3", text)
 
 
 def process_dates(
@@ -154,7 +174,7 @@ def process_dates(
         open_tag = match.group(1)
         middle = match.group(2)
         datum_prefix = match.group(3)
-        raw = match.group(4)
+        raw = normalize_date_spacing(match.group(4))
         suffix = match.group(5)
 
         template_text = match.group(0)
@@ -186,7 +206,6 @@ def process_dates(
         if prompt_callback is None:
             return match.group(0)
 
-        template_text = match.group(0)
         taal = _extract_param(template_text, "taal")
         titel = _extract_param(template_text, "titel")
         oldid = _extract_param(template_text, "oldid")
@@ -200,9 +219,41 @@ def process_dates(
         # Valideer wat de gebruiker invoerde
         normalized_input = normalize_date(new_date)
         final = normalized_input if normalized_input else new_date.strip()
-
         changes.append(DateChange(old=raw.strip(), new=final))
         return f"{open_tag}{middle}{datum_prefix}{final}{suffix}"
 
+    def citeer_replacer(match: re.Match) -> str:
+        open_tag = match.group(1)
+        body = match.group(3)
+        close_tag = match.group(4)
+
+        def fix_datum(m: re.Match) -> str:
+            prefix = m.group(1)
+            original_raw = m.group(2).strip()
+            suffix = m.group(3)
+            raw = normalize_date_spacing(original_raw)
+
+            is_publicatiedatum = re.match(r"\|\s*datum\s*=", prefix, re.IGNORECASE)
+            normalized = normalize_date(raw, fmt="yyyy-mm-dd")
+
+            if normalized is not None and is_publicatiedatum:
+                y, m2, d = (
+                    int(normalized[:4]),
+                    int(normalized[5:7]),
+                    int(normalized[8:10]),
+                )
+                if date(y, m2, d) > date.today():
+                    normalized = None
+
+            if normalized is None or normalized == original_raw:
+                return m.group(0)
+
+            changes.append(DateChange(old=original_raw, new=normalized))
+            return f"{prefix}{normalized}{suffix}"
+
+        new_body = _CITEER_DATUM_PARAM.sub(fix_datum, body)
+        return f"{open_tag}{new_body}{close_tag}"
+
     new_text = _TEMPLATE_PATTERN.sub(replacer, text)
+    new_text = _CITEER_PATTERN.sub(citeer_replacer, new_text)
     return new_text, changes
