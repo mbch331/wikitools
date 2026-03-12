@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import re
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import unquote
 
 from dotenv import load_dotenv
@@ -15,6 +17,13 @@ from wiki_client import WikiClient
 API_URL = "https://nl.wikipedia.org/w/api.php"
 LOG_FILE = Path("language_mapping_log.txt")
 MAPPING_FILE = Path("data/language_mapping.json")
+TEMPLATE_MAPPING = {
+    "Cite web": "Citeer web",
+    "Cite news": "Citeer nieuws",
+    "Cite book": "Citeer boek",
+    "Cite journal": "Citeer journal",
+    "Cite magazine": "Citeer tijdschrift",
+}
 
 
 def extract_title(input_str: str) -> str:
@@ -89,7 +98,9 @@ def main() -> None:
         new_text, prompt_callback=date_prompt_callback
     )
 
-    if not lang_changes and not date_changes:
+    if lang_changes or date_changes:
+        new_text, template_changes = rename_templates(new_text)
+    else:
         print("✅ Geen wijzigingen nodig.")
         return
 
@@ -102,6 +113,11 @@ def main() -> None:
         print("\n--- DATUMWIJZIGINGEN ---")
         for dc in date_changes:
             print(f"  {dc.old} → {dc.new}")
+
+    if template_changes:
+        print("\n--- SJABLOONWIJZIGINGEN ---")
+        for tc in template_changes:
+            print(f"  {{{{{tc.old}}}}} → {{{{{tc.new}}}}} ({tc.count}×)")
 
     print("\n--- DIFF ---")
 
@@ -142,6 +158,23 @@ def main() -> None:
         print("✅ Pagina opgeslagen.")
     else:
         print("❌ Niet opgeslagen.")
+
+
+def rename_templates(text: str) -> tuple[str, list]:
+    changes = []
+    for old, new in TEMPLATE_MAPPING.items():
+        pattern = re.compile(
+            r"\{\{\s*" + re.escape(old) + r"(\s*\||\s*\}\})", re.IGNORECASE
+        )
+
+        def replacer(m, new=new):
+            return "{{" + new + m.group(1)
+
+        new_text, n = pattern.subn(replacer, text)
+        if n:
+            changes.append(SimpleNamespace(old=old, new=new, count=n))
+            text = new_text
+    return text, changes
 
 
 if __name__ == "__main__":

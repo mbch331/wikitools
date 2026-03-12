@@ -2,6 +2,7 @@ import pytest
 from unittest.mock import MagicMock
 from date_fixer import process_dates
 from fixer import process_text
+from cli import rename_templates
 from mapping import LanguageMapping
 from pathlib import Path
 
@@ -39,7 +40,7 @@ def test_full_run(tmp_path):
     log_file = Path("/dev/null")
 
     text = (
-        "{{Citeer web"
+        "{{Cite web"
         " |url=https://liberas.eu/un-rayon-de-soleil-dans-votre-maison/"
         " |titel=Un rayon de soleil dans votre maison"
         " |achternaam=Van de Walle"
@@ -61,7 +62,11 @@ def test_full_run(tmp_path):
         prompt_callback=lambda raw, article_url, history_url: raw,
     )
 
-    assert text_after_date_fixer == (
+    text_after_rename, _ = rename_templates(
+        text_after_date_fixer,
+    )
+
+    assert text_after_rename == (
         "{{Citeer web"
         " |url=https://liberas.eu/un-rayon-de-soleil-dans-votre-maison/"
         " |titel=Un rayon de soleil dans votre maison"
