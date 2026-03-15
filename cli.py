@@ -137,11 +137,22 @@ def main() -> None:
             merged.append((i1, i2, j1, j2))
 
     context = 60
+    displayed: list[tuple[int, int, int, int]] = []
     for i1, i2, j1, j2 in merged:
-        old_context = old_text[max(0, i1 - context) : i2 + context]
-        new_context = new_text[max(0, j1 - context) : j2 + context]
-        print(f"  oud:   ...{old_context}...")
-        print(f"  nieuw: ...{new_context}...")
+        i1c = max(0, i1 - context)
+        i2c = min(len(old_text), i2 + context)
+        j1c = max(0, j1 - context)
+        j2c = min(len(new_text), j2 + context)
+        if displayed and i1c <= displayed[-1][1]:
+            # Overlapt met vorig venster → samenvoegen
+            pi1c, _, pj1c, _ = displayed[-1]
+            displayed[-1] = (pi1c, i2c, pj1c, j2c)
+        else:
+            displayed.append((i1c, i2c, j1c, j2c))
+
+    for i1c, i2c, j1c, j2c in displayed:
+        print(f"  oud:   ...{old_text[i1c:i2c]}...")
+        print(f"  nieuw: ...{new_text[j1c:j2c]}...")
         print()
 
     if args.dry_run:

@@ -8,7 +8,7 @@ from typing import Callable
 from lang_validator import wikipedia_exists
 from mapping import LanguageMapping
 
-LANG_KEYS = ["taal", "language"]
+LANG_KEYS = ["taal", "language", "lang"]
 
 
 @dataclass
@@ -25,13 +25,16 @@ def normalize_language(
 ) -> str:
     original = value.strip()
 
-    # Check mapping FIRST, before regex validation.
-    # This handles valid names like "Türkçe" that contain non-ASCII characters.
+    # Normaliseer spaties rondom scheidingstekens zodat "ru, cu" → "ru,cu"
+    # Dit voorkomt dat de spatie als ongeldig karakter wordt gezien.
+    normalized_separators = re.sub(r"\s*([,/])\s*", r"\1", original)
+
     mapped_early = mapping.get(original.lower()) or mapping.get(original)
     if mapped_early:
         return mapped_early
 
-    if re.search(r"[^a-zA-Z\-,/]", original):
+    # Gebruik de genormaliseerde versie voor verdere validatie
+    if re.search(r"[^a-zA-Z\-,/]", normalized_separators):
         if prompt_callback is None:
             raise ValueError(f"Ongeldige taalwaarde: {original}")
         new_code = prompt_callback(original)
@@ -39,7 +42,7 @@ def normalize_language(
             return original
         return new_code
 
-    normalized_lower = original.lower()
+    normalized_lower = normalized_separators.lower()
 
     if normalized_lower == "":
         return normalized_lower
@@ -99,14 +102,14 @@ def process_text(
     # Regex om parameter = waarde te matchen
     # group 'key' = parameternaam
     # group 'value' = alles tot newline of pipe
-    pattern = re.compile(r"(?P<key>\w+)\s*=\s*(?P<value>[^\n|{}]*)")
+    pattern = re.compile(r"(?P<key>[^\n|{}=]+?)\s*=\s*(?P<value>[^\n|{}]*)")
 
     def replacer(match: re.Match) -> str:
         key = match.group("key")
         value = match.group("value")
         following_text = match.string[match.end() :]
 
-        if key not in LANG_KEYS:
+        if key.strip() not in LANG_KEYS:
             return match.group(0)
 
         if value.strip() == "":
