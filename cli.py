@@ -98,8 +98,10 @@ def main() -> None:
         new_text, prompt_callback=date_prompt_callback
     )
 
-    if lang_changes or date_changes:
-        new_text, template_changes = rename_templates(new_text)
+    new_text, commons_changes = rename_commons(new_text, title=args.title)
+
+    if lang_changes or date_changes or commons_changes:
+        new_text, template_changes = rename_cite_templates(new_text)
     else:
         print("✅ Geen wijzigingen nodig.")
         return
@@ -118,6 +120,11 @@ def main() -> None:
         print("\n--- SJABLOONWIJZIGINGEN ---")
         for tc in template_changes:
             print(f"  {{{{{tc.old}}}}} → {{{{{tc.new}}}}} ({tc.count}×)")
+
+    if commons_changes:
+        print("\n--- COMMONSCAT-WIJZIGINGEN ---")
+        for cc in commons_changes:
+            print(f"  {{{{{cc.old}}}}} → {{{{{cc.new}}}}} ({cc.count}×)")
 
     print("\n--- DIFF ---")
 
@@ -171,7 +178,32 @@ def main() -> None:
         print("❌ Niet opgeslagen.")
 
 
-def rename_templates(text: str) -> tuple[str, list]:
+def rename_commons(text: str, title: str = "") -> tuple[str, list]:
+    commons_pattern = re.compile(
+        r"\{\{\s*Commons\s*\|\s*Category:([^|}\n]+?)(\|[^}]*)?\s*\}\}",
+        re.IGNORECASE,
+    )
+
+    def normalize(s: str) -> str:
+        return s.strip().replace("_", " ").lower()
+
+    def commons_replacer(m: re.Match) -> str:
+        category = m.group(1).strip()
+        rest = m.group(2) or ""
+        if normalize(category) == normalize(title) and not rest:
+            return "{{Commonscat}}"
+        return "{{Commonscat|" + category + rest + "}}"
+
+    changes = []
+    new_text, n = commons_pattern.subn(commons_replacer, text)
+    if n:
+        changes.append(
+            SimpleNamespace(old="Commons |Category:...", new="Commonscat|...", count=n)
+        )
+    return new_text, changes
+
+
+def rename_cite_templates(text: str) -> tuple[str, list]:
     changes = []
     for old, new in TEMPLATE_MAPPING.items():
         pattern = re.compile(
@@ -186,6 +218,13 @@ def rename_templates(text: str) -> tuple[str, list]:
             changes.append(SimpleNamespace(old=old, new=new, count=n))
             text = new_text
     return text, changes
+
+
+def rename_templates(text: str, title: str = "") -> tuple[str, list]:
+    """Wrapper voor achterwaartse compatibiliteit (tests)."""
+    text, commons_changes = rename_commons(text, title=title)
+    text, cite_changes = rename_cite_templates(text)
+    return text, commons_changes + cite_changes
 
 
 if __name__ == "__main__":

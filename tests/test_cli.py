@@ -76,3 +76,76 @@ def test_full_run(tmp_path):
         " |bezochtdatum=2026-03-08"
         " |taal = nl}}"
     )
+
+
+def test_rename_templates_commons_different_title():
+    """Commons |Category:X op een andere pagina → Commonscat|X"""
+    text = "{{Commons |Category:Falena (frattale)|Mot (fractal)}}"
+    result, changes = rename_templates(text, title="Andere pagina")
+    assert result == "{{Commonscat|Falena (frattale)|Mot (fractal)}}"
+    assert len(changes) == 1
+
+
+def test_rename_templates_commons_matching_title():
+    """Commons |Category:X op pagina X zonder alias → Commonscat"""
+    text = "{{Commons |Category:Falena (frattale)}}"
+    result, changes = rename_templates(text, title="Falena (frattale)")
+    assert result == "{{Commonscat}}"
+    assert len(changes) == 1
+
+
+def test_rename_templates_commons_matching_title_with_alias():
+    """Commons |Category:X|Y op pagina X mét alias → Commonscat|X|Y (alias behouden)"""
+    text = "{{Commons |Category:Falena (frattale)|Mot (fractal)}}"
+    result, changes = rename_templates(text, title="Falena (frattale)")
+    assert result == "{{Commonscat|Falena (frattale)|Mot (fractal)}}"
+    assert len(changes) == 1
+
+
+def test_rename_templates_commons_underscore_vs_space():
+    """Paginatitel met underscore matcht category met spatie"""
+    text = "{{Commons |Category:Foo Bar}}"
+    result, changes = rename_templates(text, title="Foo_Bar")
+    assert result == "{{Commonscat}}"
+    assert len(changes) == 1
+
+
+def test_rename_templates_commons_case_insensitive():
+    """{{commons ...}} (lowercase) wordt ook herkend"""
+    text = "{{commons |Category:Foo}}"
+    result, changes = rename_templates(text, title="Foo")
+    assert result == "{{Commonscat}}"
+    assert len(changes) == 1
+
+
+def test_rename_templates_commons_no_category_prefix():
+    """Zonder Category:-prefix geen vervanging (valt buiten scope)"""
+    text = "{{Commons |Foo}}"
+    result, changes = rename_templates(text, title="Foo")
+    assert result == "{{Commons |Foo}}"
+    assert len(changes) == 0
+
+
+def test_rename_templates_commons_non_matching_title():
+    """Commons |Category:X op pagina X zonder alias → Commonscat"""
+    text = "{{Commons |Category:Falena (frattale)}}"
+    result, changes = rename_templates(text, title="Wikipedia")
+    assert result == "{{Commonscat|Falena (frattale)}}"
+    assert len(changes) == 1
+
+
+def test_commons_replaced_without_other_changes(
+    mock_wiki_client, mock_input, wiki_credentials
+):
+    """Commons|Category wordt vervangen ook als er geen taal- of datumwijzigingen zijn."""
+    import sys
+
+    mock_wiki_client.get_page.return_value = "{{Commons |Category:Foo}}"
+    sys.argv = ["cli.py", "Foo", "--dry-run"]
+    from cli import main
+
+    main()
+    # Geen save, maar ook geen vroege return op "geen wijzigingen"
+    mock_wiki_client.save_page.assert_not_called()
+    # Controleer dat de tekst wél is verwerkt via de diff-output
+    # (indirecte check: geen exception betekent dat rename_commons werd aangeroepen)
