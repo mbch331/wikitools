@@ -157,3 +157,64 @@ def test_skip_test_no_garbage(mapping):
     result = normalize_language(text, mapping, prompt_callback=prompt)
     assert result == text
     assert mapping.get(text) is None
+
+
+def test_normalize_language_adds_to_mapping(mapping, monkeypatch):
+    """Controleer dat een nieuw gevonden taalcode WEL aan de mapping wordt toegevoegd."""
+    monkeypatch.setattr("fixer.wikipedia_exists", lambda code: code == "pt")
+
+    assert mapping.get("portugees") is None  # nog niet aanwezig
+
+    result = normalize_language("Portugees", mapping, prompt_callback=lambda v: "pt")
+
+    assert result == "pt"
+    assert mapping.get("portugees") == "pt"  # nu WEL toegevoegd
+
+
+def test_normalize_language_does_not_add_garbage(mapping, monkeypatch):
+    """Controleer dat garbage input NIET aan de mapping wordt toegevoegd."""
+    monkeypatch.setattr("fixer.wikipedia_exists", lambda code: False)
+
+    result = normalize_language(
+        "jflijerl;jferjilj", mapping, prompt_callback=lambda v: "s"
+    )
+
+    assert mapping.get("jflijerl;jferjilj") is None  # niet toegevoegd
+
+
+def test_normalize_language_does_not_add_invalid_code(mapping, monkeypatch):
+    """Controleer dat een ongeldige code (wikipedia bestaat niet) NIET wordt opgeslagen."""
+    monkeypatch.setattr("fixer.wikipedia_exists", lambda code: False)
+
+    result = normalize_language("Onbekend", mapping, prompt_callback=lambda v: "xx")
+
+    assert (
+        mapping.get("onbekend") is None
+    )  # niet toegevoegd, want wikipedia bestaat niet
+
+
+def test_normalize_language_does_not_overwrite_existing(mapping):
+    """Controleer dat een bestaande mapping niet overschreven wordt."""
+    original_value = mapping.get("english")
+    assert original_value == "en"  # sanity check
+
+    normalize_language("English", mapping, prompt_callback=lambda v: "fr")
+
+    assert mapping.get("english") == "en"  # ongewijzigd
+
+
+def test_normalize_language_does_not_add_iso_string(mapping):
+    """Controleer dat een code die letterlijk met ISO begint NIET wordt opgeslagen."""
+    result = normalize_language("ISO 3361-1", mapping, prompt_callback=lambda v: "xx")
+
+    assert result == "xx"
+    assert (
+        mapping.get("iso 3361-1") is None
+    )  # niet toegevoegd, want wikipedia bestaat niet
+
+
+def test_normalize_language_does_not_add_skipped(mapping):
+    """Waarden waarbij de gebruiker 's' (skip) kiest worden niet opgeslagen."""
+    result = normalize_language("geen", mapping, prompt_callback=lambda v: "s")
+
+    assert mapping.get("geen") is None

@@ -73,6 +73,9 @@ def normalize_language(
     if new_code == original or new_code.lower() == "s":
         return original
 
+    if re.match(r"^iso", original.lower()):
+        return new_code  # ISO als taalcode overslaan voor mapping
+
     # Is het een geldige taalcode? Dan mapping + log
     if re.match(r"^[a-z]{2,3}$", new_code.lower()) and wikipedia_exists(
         new_code.lower()
@@ -81,6 +84,7 @@ def normalize_language(
             mode = "a" if log_file.exists() else "w"
             with log_file.open(mode, encoding="utf-8") as f:
                 f.write(f"{original} -> {new_code}\n")
+
         mapping.add(original, new_code)
         return new_code.lower()
 
