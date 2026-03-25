@@ -87,7 +87,7 @@ def main() -> None:
             "   Voer correcte datum in (yyyymmdd, of leeg om over te slaan): "
         ).strip()
 
-    new_text, lang_changes = process_text(
+    new_text, lang_changes = process_cite_blocks(
         old_text,
         mapping=mapping,
         prompt_callback=prompt_callback,
@@ -225,6 +225,32 @@ def rename_templates(text: str, title: str = "") -> tuple[str, list]:
     text, commons_changes = rename_commons(text, title=title)
     text, cite_changes = rename_cite_templates(text)
     return text, commons_changes + cite_changes
+
+
+def process_cite_blocks(
+    text: str, mapping, prompt_callback, log_file
+) -> tuple[str, list]:
+    """Verwerk alleen taalvelden binnen cite-sjablonen."""
+    template_pattern = re.compile(
+        r"(\{\{\s*Cite(?:er)?\s+(?:web|nieuws|boek|journal|tijdschrift|news|book|magazine)"
+        r"[^{}]*\}\})",
+        re.IGNORECASE | re.DOTALL,
+    )
+
+    all_changes = []
+
+    def handle_template(m: re.Match) -> str:
+        block, changes = process_text(
+            m.group(1),
+            mapping=mapping,
+            prompt_callback=prompt_callback,
+            log_file=log_file,
+        )
+        all_changes.extend(changes)
+        return block
+
+    new_text = template_pattern.sub(handle_template, text)
+    return new_text, all_changes
 
 
 if __name__ == "__main__":

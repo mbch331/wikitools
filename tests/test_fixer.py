@@ -1,6 +1,7 @@
 import pytest
 from pathlib import Path
 from fixer import normalize_language, Change, process_text
+from cli import process_cite_blocks
 
 
 def test_normalize_language_known(mapping):
@@ -218,3 +219,17 @@ def test_normalize_language_does_not_add_skipped(mapping):
     result = normalize_language("geen", mapping, prompt_callback=lambda v: "s")
 
     assert mapping.get("geen") is None
+
+
+def test_infobox_not_changed(mapping, tmp_path):
+    """Controleer dat een infobox niet wordt aangepast"""
+    tekst = "{{Infobox film\n" "| regisseur=Wikipediaan\n" "| taal= Nederlands\n" "}}\n"
+
+    log_file = tmp_path / "log.txt"
+
+    new_text, changes = process_cite_blocks(
+        tekst, mapping, prompt_callback=lambda x: x, log_file=log_file
+    )
+
+    assert new_text == tekst
+    assert changes == []
