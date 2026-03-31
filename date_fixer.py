@@ -181,6 +181,8 @@ def process_dates(
         middle = match.group(2)
         datum_prefix = match.group(3)
         raw = normalize_date_spacing(match.group(4))
+        if not raw.strip():
+            return match.group(0)  # Lege datum is toegestaan, niets doen
         suffix = match.group(5)
 
         template_text = match.group(0)
