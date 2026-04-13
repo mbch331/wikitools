@@ -55,7 +55,7 @@ def test_normalize_date_empty():
 
 def test_process_dates_iso_format():
     text = "{{Bronvermelding anderstalige Wikipedia|taal=en|titel=Test|oldid=123|datum=2026-02-21}}"
-    new_text, changes = process_dates(text)
+    new_text, changes, _ = process_dates(text)
     assert "datum=20260221" in new_text
     assert len(changes) == 1
     assert changes[0].old == "2026-02-21"
@@ -64,7 +64,7 @@ def test_process_dates_iso_format():
 
 def test_process_dates_already_correct():
     text = "{{Bronvermelding anderstalige Wikipedia|taal=en|titel=Test|oldid=123|datum=20260221}}"
-    new_text, changes = process_dates(text)
+    new_text, changes, _ = process_dates(text)
     assert new_text == text
     assert changes == []
 
@@ -79,7 +79,7 @@ def test_process_dates_ambiguous_triggers_prompt():
         prompted["history_url"] = history_url
         return "20260221"
 
-    new_text, changes = process_dates(text, prompt_callback=prompt)
+    new_text, changes, _ = process_dates(text, prompt_callback=prompt)
     assert prompted["raw"] == "202621"
     assert "en.wikipedia.org/wiki/Test" in prompted["article_url"]
     assert "action=history" in prompted["history_url"]
@@ -90,7 +90,7 @@ def test_process_dates_ambiguous_triggers_prompt():
 def test_process_dates_ambiguous_no_prompt():
     # Zonder prompt_callback blijft de foutieve datum staan
     text = "{{Bronvermelding anderstalige Wikipedia|taal=en|titel=Test|oldid=123|datum=202621}}"
-    new_text, changes = process_dates(text)
+    new_text, changes, _ = process_dates(text)
     assert new_text == text
     assert changes == []
 
@@ -98,14 +98,14 @@ def test_process_dates_ambiguous_no_prompt():
 def test_process_dates_prompt_skip():
     # Lege invoer → overslaan
     text = "{{Bronvermelding anderstalige Wikipedia|taal=en|titel=Test|oldid=123|datum=202621}}"
-    new_text, changes = process_dates(text, prompt_callback=lambda r, a, h: "")
+    new_text, changes, _ = process_dates(text, prompt_callback=lambda r, a, h: "")
     assert new_text == text
     assert changes == []
 
 
 def test_process_dates_returns_datchange_instances():
     text = "{{Bronvermelding anderstalige Wikipedia|taal=en|titel=Test|oldid=123|datum=2026-02-21}}"
-    _, changes = process_dates(text)
+    _, changes, _ = process_dates(text)
     assert all(isinstance(c, DateChange) for c in changes)
 
 
@@ -134,7 +134,7 @@ def test_process_dates_future():
         "%Y%m%d"
     )
     template = f"{{{{bronvermelding nederlandstalige wikipedia|datum={future_date}|titel=Test}}}}"
-    _, changes = process_dates(template)
+    _, changes, _ = process_dates(template)
     assert changes == []
 
 

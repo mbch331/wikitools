@@ -94,26 +94,31 @@ def main() -> None:
         log_file=LOG_FILE,
     )
 
-    new_text, date_changes = process_dates(
+    new_text, required_date_changes, optional_date_changes = process_dates(
         new_text, prompt_callback=date_prompt_callback
     )
 
     new_text, commons_changes = rename_commons(new_text, title=args.title)
 
-    if lang_changes or date_changes or commons_changes:
-        new_text, template_changes = rename_cite_templates(new_text)
-    else:
+    real_changes = lang_changes or commons_changes or required_date_changes
+
+    if not real_changes:
         print("✅ Geen wijzigingen nodig.")
         return
+
+    new_text, template_changes = rename_cite_templates(new_text)
+
+    # Rapportage
+    all_date_changes = required_date_changes + optional_date_changes
 
     if lang_changes:
         print("\n--- TAALWIJZIGINGEN ---")
         for c in lang_changes:
             print(f"  {c.old} → {c.new}")
 
-    if date_changes:
+    if all_date_changes:
         print("\n--- DATUMWIJZIGINGEN ---")
-        for dc in date_changes:
+        for dc in all_date_changes:
             print(f"  {dc.old} → {dc.new}")
 
     if template_changes:
@@ -231,26 +236,52 @@ def process_cite_blocks(
     text: str, mapping, prompt_callback, log_file
 ) -> tuple[str, list]:
     """Verwerk alleen taalvelden binnen cite-sjablonen."""
-    template_pattern = re.compile(
-        r"(\{\{\s*Cite(?:er)?\s+(?:web|nieuws|boek|journal|tijdschrift|news|book|magazine)"
-        r"[^{}]*\}\})",
-        re.IGNORECASE | re.DOTALL,
+    all_changes = []
+    result = []
+    i = 0
+
+    # Zoek naar het begin van een cite-sjabloon
+    cite_start = re.compile(
+        r"\{\{\s*Cite(?:er)?\s+(?:web|nieuws|boek|journal|tijdschrift|news|book|magazine)\b",
+        re.IGNORECASE,
     )
 
-    all_changes = []
+    while i < len(text):
+        m = cite_start.search(text, i)
+        if not m:
+            result.append(text[i:])
+            break
 
-    def handle_template(m: re.Match) -> str:
-        block, changes = process_text(
-            m.group(1),
+        # Alles vóór het sjabloon ongewijzigd toevoegen
+        result.append(text[i : m.start()])
+
+        # Vind het einde van het sjabloon door accolades te tellen
+        depth = 0
+        j = m.start()
+        while j < len(text):
+            if text[j : j + 2] == "{{":
+                depth += 1
+                j += 2
+            elif text[j : j + 2] == "}}":
+                depth -= 1
+                j += 2
+                if depth == 0:
+                    break
+            else:
+                j += 1
+
+        block = text[m.start() : j]
+        processed_block, changes = process_text(
+            block,
             mapping=mapping,
             prompt_callback=prompt_callback,
             log_file=log_file,
         )
         all_changes.extend(changes)
-        return block
+        result.append(processed_block)
+        i = j
 
-    new_text = template_pattern.sub(handle_template, text)
-    return new_text, all_changes
+    return "".join(result), all_changes
 
 
 if __name__ == "__main__":

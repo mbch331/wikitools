@@ -233,3 +233,8 @@ def test_infobox_not_changed(mapping, tmp_path):
 
     assert new_text == tekst
     assert changes == []
+
+
+def test_normalize_template_language(mapping):
+    result = normalize_language("{{en}}", mapping, prompt_callback=lambda x: x)
+    assert result == "en"

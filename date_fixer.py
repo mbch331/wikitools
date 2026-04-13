@@ -173,8 +173,9 @@ def normalize_date_spacing(text: str) -> str:
 def process_dates(
     text: str,
     prompt_callback: Callable[[str, str, str], str] | None = None,
-) -> tuple[str, list[DateChange]]:
-    changes: list[DateChange] = []
+) -> tuple[str, list[DateChange], list[DateChange]]:
+    required_changes: list[DateChange] = []  # bronvermelding anderstalige wikipedia
+    optional_changes: list[DateChange] = []  # citeersjablonen
 
     def replacer(match: re.Match) -> str:
         open_tag = match.group(1)
@@ -207,7 +208,7 @@ def process_dates(
         if normalized is not None:
             if normalized == raw.strip():
                 return match.group(0)
-            changes.append(DateChange(old=raw.strip(), new=normalized))
+            required_changes.append(DateChange(old=raw.strip(), new=normalized))
             return f"{open_tag}{middle}{datum_prefix}{normalized}{suffix}"
 
         # Niet automatisch te repareren → prompt
@@ -227,7 +228,7 @@ def process_dates(
         # Valideer wat de gebruiker invoerde
         normalized_input = normalize_date(new_date)
         final = normalized_input if normalized_input else new_date.strip()
-        changes.append(DateChange(old=raw.strip(), new=final))
+        required_changes.append(DateChange(old=raw.strip(), new=final))
         return f"{open_tag}{middle}{datum_prefix}{final}{suffix}"
 
     def citeer_replacer(match: re.Match) -> str:
@@ -256,7 +257,7 @@ def process_dates(
             if normalized is None or normalized == original_raw:
                 return m.group(0)
 
-            changes.append(DateChange(old=original_raw, new=normalized))
+            optional_changes.append(DateChange(old=original_raw, new=normalized))
             return f"{prefix}{normalized}{suffix}"
 
         new_body = _CITEER_DATUM_PARAM.sub(fix_datum, body)
@@ -264,4 +265,4 @@ def process_dates(
 
     new_text = _TEMPLATE_PATTERN.sub(replacer, text)
     new_text = _CITEER_PATTERN.sub(citeer_replacer, new_text)
-    return new_text, changes
+    return new_text, required_changes, optional_changes

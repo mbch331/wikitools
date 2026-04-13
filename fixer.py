@@ -25,6 +25,11 @@ def normalize_language(
 ) -> str:
     original = value.strip()
 
+    # Strip {{xx}}-wikitekst naar bare taalcode
+    wikitext_match = re.match(r"^\{\{([a-z]{2,3})\}\}$", original, re.IGNORECASE)
+    if wikitext_match:
+        return wikitext_match.group(1).lower()
+
     # Normaliseer spaties rondom scheidingstekens zodat "ru, cu" → "ru,cu"
     # Dit voorkomt dat de spatie als ongeldig karakter wordt gezien.
     normalized_separators = re.sub(r"\s*([,/])\s*", r"\1", original)
@@ -106,7 +111,9 @@ def process_text(
     # Regex om parameter = waarde te matchen
     # group 'key' = parameternaam
     # group 'value' = alles tot newline of pipe
-    pattern = re.compile(r"(?P<key>[^\n|{}=]+?)\s*=\s*(?P<value>[^\n|{}]*)")
+    pattern = re.compile(
+        r"(?P<key>[^\n|{}=]+?)\s*=\s*(?P<value>(?:\{\{[a-z]{2,3}\}\}|[^\n|{}])*)"
+    )
 
     def replacer(match: re.Match) -> str:
         key = match.group("key")

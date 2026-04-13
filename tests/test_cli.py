@@ -57,7 +57,7 @@ def test_full_run(tmp_path):
         log_file=log_file,
     )
 
-    text_after_date_fixer, _ = process_dates(
+    text_after_date_fixer, _, _ = process_dates(
         text_after_fixer,
         prompt_callback=lambda raw, article_url, history_url: raw,
     )
