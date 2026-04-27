@@ -17,3 +17,9 @@ strict = false
 warn_unused_ignores = true
 warn_redundant_casts = true
 disallow_untyped_defs = false
+
+[tool.pytest.ini_options]
+addopts = "-m 'not live'"
+markers = [
+    "live: echte HTTP-requests naar CSFD (gebruik -m live om te activeren)",
+]
