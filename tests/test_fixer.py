@@ -162,14 +162,14 @@ def test_skip_test_no_garbage(mapping):
 
 def test_normalize_language_adds_to_mapping(mapping, monkeypatch):
     """Controleer dat een nieuw gevonden taalcode WEL aan de mapping wordt toegevoegd."""
-    monkeypatch.setattr("fixer.wikipedia_exists", lambda code: code == "pt")
+    monkeypatch.setattr("fixer.wikipedia_exists", lambda code: code == "lg")
 
-    assert mapping.get("portugees") is None  # nog niet aanwezig
+    assert mapping.get("luganda") is None  # nog niet aanwezig
 
-    result = normalize_language("Portugees", mapping, prompt_callback=lambda v: "pt")
+    result = normalize_language("Luganda", mapping, prompt_callback=lambda v: "lg")
 
-    assert result == "pt"
-    assert mapping.get("portugees") == "pt"  # nu WEL toegevoegd
+    assert result == "lg"
+    assert mapping.get("luganda") == "lg"  # nu WEL toegevoegd
 
 
 def test_normalize_language_does_not_add_garbage(mapping, monkeypatch):
