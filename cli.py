@@ -100,7 +100,11 @@ def main() -> None:
 
     new_text, commons_changes = rename_commons(new_text, title=args.title)
 
-    real_changes = lang_changes or commons_changes or required_date_changes
+    new_text, oldid_count = strip_bronvermelding_oldid(new_text)
+
+    real_changes = (
+        lang_changes or commons_changes or required_date_changes or oldid_count
+    )
 
     if not real_changes:
         print("✅ Geen wijzigingen nodig.")
@@ -130,6 +134,9 @@ def main() -> None:
         print("\n--- COMMONSCAT-WIJZIGINGEN ---")
         for cc in commons_changes:
             print(f"  {{{{{cc.old}}}}} → {{{{{cc.new}}}}} ({cc.count}×)")
+
+    if oldid_count:
+        print(f"\n--- BRONVERMELDING OLDID VERWIJDERD ({oldid_count}×) ---")
 
     print("\n--- DIFF ---")
 
@@ -282,6 +289,18 @@ def process_cite_blocks(
         i = j
 
     return "".join(result), all_changes
+
+
+def strip_bronvermelding_oldid(text: str) -> tuple[str, int]:
+    """Verwijder ongeldige oldid=... parameters uit Bronvermelding anderstalige Wikipedia."""
+    pattern = re.compile(
+        r"(\{\{\s*Bronvermelding anderstalige Wikipedia\s*\|[^}]*?)\|?\s*oldid=\.\.\.\s*([^}]*?\}\})",
+        re.IGNORECASE,
+    )
+    new_text, n = pattern.subn(
+        lambda m: m.group(1).rstrip("|").rstrip() + m.group(2), text
+    )
+    return new_text, n
 
 
 if __name__ == "__main__":
