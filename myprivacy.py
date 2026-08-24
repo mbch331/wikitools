@@ -18,6 +18,8 @@ DPG_DOMAIN_MAP = {
     "hln.be": "[[Het Laatste Nieuws]]",
     "demorgen.be": "[[De Morgen]]",
     "humo.be": "[[Humo]]",
+    "nu.nl": "[[NU.nl]]",
+    "rtl.nl": "[[RTL (Nederland)|RTL]]",
 }
 
 STRIP_PARAMS = {
