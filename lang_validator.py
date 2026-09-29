@@ -63,6 +63,7 @@ _KNOWN_CODES = {
     "mr",
     "ms",
     "my",
+    "nb",
     "nl",
     "nn",
     "no",
