@@ -238,3 +238,21 @@ def test_infobox_not_changed(mapping, tmp_path):
 def test_normalize_template_language(mapping):
     result = normalize_language("{{en}}", mapping, prompt_callback=lambda x: x)
     assert result == "en"
+
+
+@pytest.mark.parametrize("value", ["ISO 639-1", "639-1", "iso 639-1"])
+def test_iso_639_1_always_prompted_never_stored(mapping, value):
+    """ISO 639-1 en 639-1 worden altijd gevraagd en nooit opgeslagen."""
+    mapping.add(value, "en")
+    assert mapping.get(value) is None
+
+    calls = []
+
+    def prompt(v):
+        calls.append(v)
+        return "en"
+
+    assert normalize_language(value, mapping, prompt_callback=prompt) == "en"
+    assert normalize_language(value, mapping, prompt_callback=prompt) == "en"
+    assert len(calls) == 2
+    assert mapping.get(value) is None
