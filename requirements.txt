@@ -1,0 +1,3 @@
+requests
+mwparserfromhell
+python-dotenv
