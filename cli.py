@@ -58,8 +58,8 @@ def main() -> None:
     args = parser.parse_args()
 
     if not args.title:
-        title_input = input("Voer Wikipedia paginatitel in: ").strip()
-        args.title = extract_title(title_input)
+        args.title = input("Voer Wikipedia paginatitel in: ").strip()
+    args.title = extract_title(args.title)
 
     client = WikiClient(rate_limit_seconds=1.0, max_retries=3)
     mapping = LanguageMapping(MAPPING_FILE)
