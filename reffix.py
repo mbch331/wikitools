@@ -6,7 +6,12 @@
    kies je welke variant de naam houdt. De andere varianten worden daarmee
    samengevoegd of krijgen een nieuwe naam.
 
-2. Referenties in de infobox: als een infobox-parameter een volledige
+2. Citeer web zonder url of titel ("Kan Citeer web niet gebruiken, vanwege
+   ontbrekende parameters url en/of titel"): zonder url wordt het een gewone
+   bronvermelding (of wordt de archiefurl gebruikt); zonder titel wordt de
+   titel via de url opgehaald, of gevraagd/gegenereerd.
+
+3. Referenties in de infobox: als een infobox-parameter een volledige
    <ref name="X">...</ref> bevat en die referentie verderop in de tekst als
    <ref name="X"/> wordt hergebruikt, dan wordt de inhoud verplaatst naar het
    eerste gebruik in de tekst. Zo blijft de referentie werken, ook als de
@@ -24,6 +29,7 @@ Gebruik:
 
 import argparse
 import difflib
+import html
 import os
 import re
 import sys
@@ -31,10 +37,11 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlencode, urlparse, urlunparse
 
 import mwparserfromhell
 import requests
+from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 
 USER_AGENT = "reffix/0.1 (remko@remkodekeijzer.nl)"
@@ -106,6 +113,39 @@ class WikiClient:
             timestamp=rev["timestamp"],
             curtimestamp=data["curtimestamp"],
         )
+
+    def language_templates(self, codes: set[str]) -> dict[str, str]:
+        """Kies per taalcode het taalsjabloon: {{es}}, of {{Taal-es}} als nodig.
+
+        De korte vorm wordt gebruikt als Sjabloon:Es doorverwijst naar
+        Sjabloon:Taal-es of niet bestaat; dat laatste levert een ontbrekend
+        sjabloon op, dat later met de hand wordt nagelopen. Alleen als
+        Sjabloon:Es iets anders is, wordt het {{Taal-es}}.
+        """
+
+        def short(code: str) -> str:
+            return f"Sjabloon:{code[:1].upper()}{code[1:]}"
+
+        data = self.get(
+            action="query",
+            titles="|".join(short(c) for c in sorted(codes)),
+            redirects="1",
+        )
+        redirects = {r["from"]: r["to"] for r in data["query"].get("redirects", [])}
+        existing = {
+            page["title"]
+            for page in data["query"]["pages"]
+            if not page.get("missing") and not page.get("invalid")
+        }
+        result = {}
+        for code in codes:
+            title = short(code)
+            if title in redirects:
+                is_other = redirects[title] != f"Sjabloon:Taal-{code}"
+            else:
+                is_other = title in existing
+            result[code] = f"Taal-{code}" if is_other else code
+        return result
 
     def login(self, user: str, password: str) -> None:
         if "@" in user:
@@ -254,12 +294,13 @@ def context_before(text: str, pos: int, width: int = 70) -> str:
     window = text[max(0, pos - 600) : pos]
     window = re.sub(r"<ref[^>]*/>|<ref[^>]*>.*?</ref>", "", window, flags=re.S | re.I)
     window = window.rsplit("</ref>", 1)[-1].rsplit("\n", 1)[-1]
+    window = re.sub(r"<ref[^>]*>\s*$", "", window, flags=re.I)
     window = " ".join(window.split())
     return ("…" + window[-width:]) if len(window) > width else window
 
 
 def locate(text: str, tags: list) -> list[Occurrence]:
-    """Zoek regelnummer en context van elke tag (in documentvolgorde)."""
+    """Zoek regelnummer en context van elke node (in documentvolgorde)."""
     next_start: dict[str, int] = {}
     result = []
     for tag in tags:
@@ -470,6 +511,397 @@ def fix_duplicates(
     return str(code), changes
 
 
+# --- Citeer web zonder url of titel ------------------------------------------
+
+# Sjabloon:Citeer web en de doorverwijzingen ernaartoe (kleine letters)
+CITEER_WEB = {"citeer web", "cite web", "citeweb", "voetnoot web"}
+# Parameters met hun aliassen, zoals in de TemplateData van Citeer web
+ALIASES = {
+    "url": ["url", "URL"],
+    "titel": ["titel", "title"],
+    "achternaam": ["achternaam", "last", "author"],
+    "voornaam": ["voornaam", "first"],
+    "auteur": ["auteur"],
+    "medeauteurs": ["medeauteurs", "coauthors"],
+    "datum": ["datum", "date"],
+    "jaar": ["jaar", "year"],
+    "maand": ["maand", "month"],
+    "werk": ["werk", "work", "website"],
+    "uitgever": ["uitgever", "publisher"],
+    "taal": ["taal", "lang", "language"],
+    "formaat": ["formaat", "format"],
+    "citaat": ["citaat", "quote"],
+    "pagina's": ["pagina's", "paginas", "pages"],
+    "via": ["via"],
+    "archiefurl": ["archiefurl", "archiveurl", "archive-url", "archief-url"],
+}
+# Parameters die zonder url geen betekenis hebben en stil vervallen
+DROPPED_WITHOUT_URL = {
+    "archiefdatum", "archivedate", "archive-date", "archief-datum",
+    "bezochtdatum", "accessdate", "datumbezocht", "datumgeraadpleegd",
+    "raadpleegdatum", "access-date", "bezochtmaanddag", "accessmonthday",
+    "dodeurl", "dode-url", "dodelink", "deadurl", "dead-url",
+    "toonnl", "toegang", "wd_edit", "auteurslink", "auteurlink", "authorlink",
+}  # fmt: skip
+MONTHS = (
+    "januari februari maart april mei juni juli augustus september oktober "
+    "november december"
+).split()
+# Met een curl-agent tonen veel nieuwssites (o.a. DPG Media) geen cookiemuur
+TITLE_FETCH_HEADERS = {"User-Agent": "curl/8.0.1", "Accept": "*/*"}
+# DPG-toestemmingspagina; het artikel staat in callbackUrl -> redirectUri
+MYPRIVACY = re.compile(r"https?://myprivacy\.dpgmedia\.[a-z]+/", re.I)
+TRACKING_PARAMS = {
+    "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
+    "referer", "referrer",
+}  # fmt: skip
+# Titels van cookiemuren, botcontroles en foutpagina's: geen echte titel
+BLOCKED_TITLE = re.compile(
+    r"privacy gate|just a moment|attention required|access denied|are you a robot"
+    r"|captcha|^(403|404|error|forbidden|not found|page not found|pagina niet gevonden)\b",
+    re.I,
+)
+
+
+def is_citeer_web(node) -> bool:
+    return str(node.name).strip().lower() in CITEER_WEB
+
+
+def param(template, name: str) -> str:
+    """Waarde van een parameter (of een alias ervan); leeg als die ontbreekt."""
+    for alias in ALIASES.get(name, [name]):
+        if template.has(alias):
+            value = str(template.get(alias).value).strip()
+            if value:
+                return value
+    return ""
+
+
+def dutch_date(value: str) -> str:
+    match = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", value)
+    if match:
+        year, month, day = (int(g) for g in match.groups())
+        if 1 <= month <= 12:
+            return f"{day} {MONTHS[month - 1]} {year}"
+    return value
+
+
+def language_code(template) -> str:
+    """Taalcode zoals Citeer web die gebruikt (zonder regio, niet voor nl)."""
+    code = param(template, "taal").lower().split("-")[0]
+    return "" if code in ("", "nl") else code
+
+
+def plain_citation(
+    template, language_templates: dict[str, str]
+) -> tuple[str, list[str]]:
+    """Zet Citeer web om naar gewone tekst in dezelfde opmaak als het sjabloon.
+
+    Geeft (tekst, niet overgenomen parameters) terug.
+    """
+    used = {alias for aliases in ALIASES.values() for alias in aliases}
+    lost = [
+        str(p.name).strip()
+        for p in template.params
+        if str(p.value).strip()
+        and str(p.name).strip() not in used | DROPPED_WITHOUT_URL
+    ]
+
+    text = ""
+    code = language_code(template)
+    if code:
+        text += f"{{{{{language_templates.get(code, code)}}}}} "
+
+    surname, first = param(template, "achternaam"), param(template, "voornaam")
+    author = (
+        f"{surname}, {first}"
+        if surname and first
+        else surname or param(template, "auteur")
+    )
+    if author:
+        coauthors = param(template, "medeauteurs")
+        text += author + (f"; {coauthors}" if coauthors else "") + ", "
+
+    sentences = []
+    title = param(template, "titel")
+    if title:
+        fmt = param(template, "formaat")
+        sentences.append(title + (f" ({fmt})" if fmt else ""))
+    work, publisher = param(template, "werk"), param(template, "uitgever")
+    date = dutch_date(param(template, "datum")) or " ".join(
+        filter(None, [param(template, "maand"), param(template, "jaar")])
+    )
+    tail = [f"''{work}''"] if work else []
+    if publisher:
+        tail.append(publisher)
+    last = ". ".join(tail)
+    if date:
+        last = f"{last} ({date})" if last else date
+    if last:
+        sentences.append(last)
+    pages = param(template, "pagina's")
+    if pages:
+        sentences.append(f"p. {pages}")
+    via = param(template, "via")
+    if via:
+        sentences.append(f"Via {via}")
+    text += ". ".join(sentences) + "." if sentences else ""
+
+    quote = param(template, "citaat")
+    if quote:
+        text += f" “{quote}”"
+    return text.strip(), lost
+
+
+def clean_title(title: str) -> str:
+    """Maak een opgehaalde titel veilig voor gebruik in een sjabloon."""
+    title = html.unescape(title)
+    title = " ".join(title.split())
+    title = title.replace("|", "-").replace("{{", "(").replace("}}", ")")
+    return title.replace("[", "(").replace("]", ")").replace("<", "").replace(">", "")
+
+
+def title_from_html(page: str) -> str | None:
+    soup = BeautifulSoup(page, "html.parser")
+    for attrs in (
+        {"property": "og:title"},
+        {"name": "title"},
+        {"name": "twitter:title"},
+    ):
+        tag = soup.find("meta", attrs=attrs)
+        content = tag.get("content") if tag else None
+        if isinstance(content, str) and content.strip():
+            return clean_title(content)
+    if soup.title and soup.title.string and soup.title.string.strip():
+        return clean_title(soup.title.string)
+    return None
+
+
+def strip_tracking_params(url: str) -> str:
+    parsed = urlparse(url)
+    query = parse_qs(parsed.query, keep_blank_values=True)
+    cleaned = {k: v for k, v in query.items() if k.lower() not in TRACKING_PARAMS}
+    return urlunparse(parsed._replace(query=urlencode(cleaned, doseq=True)))
+
+
+def unwrap_myprivacy(url: str) -> str:
+    """Geef de artikel-url achter een DPG-toestemmingspagina terug.
+
+    Een url naar myprivacy.dpgmedia.* (ook binnen een Wayback Machine-url)
+    bevat het eigenlijke artikel in callbackUrl -> redirectUri. Andere url's
+    blijven ongewijzigd.
+    """
+    wayback = re.match(r"(https?://web\.archive\.org/web/[^/]+/)(.+)", url)
+    if wayback:
+        return wayback.group(1) + unwrap_myprivacy(wayback.group(2))
+    if not MYPRIVACY.match(url):
+        return url
+    callback = parse_qs(urlparse(url).query).get("callbackUrl")
+    if not callback:
+        return url
+    callback_url = urlparse(callback[0])
+    redirect = parse_qs(callback_url.query).get("redirectUri")
+    if not redirect:
+        return url
+    target = unquote(redirect[0])
+    if target.startswith("/"):
+        target = f"{callback_url.scheme}://{callback_url.netloc}{target}"
+    return strip_tracking_params(target)
+
+
+def fetch_page_title(url: str) -> tuple[str | None, str]:
+    """Haal de titel van een webpagina op; geeft (titel, reden bij falen)."""
+    try:
+        with requests.get(
+            url, headers=TITLE_FETCH_HEADERS, timeout=15, stream=True
+        ) as resp:
+            if resp.status_code >= 400:
+                return None, f"HTTP {resp.status_code}"
+            content = b""
+            for chunk in resp.iter_content(65536):
+                content += chunk
+                if len(content) > 1_000_000 or b"</head>" in content.lower():
+                    break
+            page = content.decode(resp.encoding or "utf-8", errors="replace")
+    except requests.RequestException as e:
+        return None, type(e).__name__
+    title = title_from_html(page)
+    if not title:
+        return None, "geen titel in de pagina"
+    if BLOCKED_TITLE.search(title):
+        return None, f'blokkade- of foutpagina "{title}"'
+    return title, ""
+
+
+def wayback_urls(url: str) -> list[str]:
+    """Wayback Machine-urls naar de oudste en de nieuwste momentopname.
+
+    De oudste eerst: latere opnames zijn vaker een cookiemuur of foutpagina.
+    """
+    return [
+        f"https://web.archive.org/web/19960101000000/{url}",
+        f"https://web.archive.org/web/{url}",
+    ]
+
+
+def find_title(url: str, archive: str) -> tuple[str | None, str]:
+    """Zoek de titel via de url, dan de archiefurl, dan de Wayback Machine.
+
+    Geeft (titel, toelichting) terug: bij succes de bron, anders de reden.
+    """
+    url, archive = unwrap_myprivacy(url), unwrap_myprivacy(archive)
+    title, reason = fetch_page_title(url)
+    if title:
+        return title, "van de pagina"
+    candidates = [("archiefurl", archive)]
+    candidates += [("Wayback Machine", wayback) for wayback in wayback_urls(url)]
+    for source, candidate in candidates:
+        if candidate and candidate != url:
+            found, _ = fetch_page_title(candidate)
+            if found:
+                return found, f"via {source}; pagina zelf: {reason}"
+    return None, reason
+
+
+def title_from_url(url: str) -> str:
+    """Bedenk een titel uit de url: het laatste stuk van het pad, of het domein."""
+    parsed = urlparse(url)
+    segments = [s for s in unquote(parsed.path).split("/") if s]
+    for segment in reversed(segments):
+        segment = re.sub(r"\.(s?html?|php|aspx?|pdf)$", "", segment, flags=re.I)
+        words = re.sub(r"[-_+]+", " ", segment).strip()
+        words = re.sub(r"\s*~\w+$", "", words)  # ids als ~b121c99b
+        if re.search(r"[a-zA-Z]{3}", words) and not re.fullmatch(
+            r"[\da-f-]{16,}", segment
+        ):
+            return clean_title(words[0].upper() + words[1:])
+    return parsed.netloc.removeprefix("www.")
+
+
+def set_param(template, name: str, value: str) -> None:
+    """Vul een (lege) parameter, met behoud van de opmaak eromheen."""
+    for alias in ALIASES.get(name, [name]):
+        if template.has(alias):
+            old = str(template.get(alias).value)
+            trailing = old[len(old.rstrip()) :]
+            template.get(alias).value = value + trailing
+            return
+    # Nieuwe parameter: url vooraan, andere direct na de url
+    names = [str(p.name).strip() for p in template.params]
+    url = next((a for a in ALIASES["url"] if a in names), None)
+    if name == "url":
+        before = names[0] if names else None
+    elif url and names.index(url) + 1 < len(names):
+        before = names[names.index(url) + 1]
+    else:
+        before = None
+    template.add(name, value, before=before)
+
+
+def ask_title(
+    occ: Occurrence, url: str, found: str | None, info: str, ask: Callable[[str], str]
+) -> str | None:
+    from_url = title_from_url(url)
+    print()
+    print(f"Citeer web zonder titel, {occ.where()}")
+    print(f"  url:           {url}")
+    if found:
+        print(f"  Gevonden:      {found}  ({info})")
+    else:
+        print(f"  Niet gevonden: {info}")
+    print(f"  Uit de url:    {from_url}")
+    choices = (
+        "Enter = gevonden titel, u = titel uit url"
+        if found
+        else "Enter = titel uit url"
+    )
+    while True:
+        answer = ask(f"{choices}, typ een titel, of o = overslaan: ").strip()
+        if answer.lower() == "o":
+            return None
+        if answer.lower() == "u" or (not answer and not found):
+            return from_url
+        if not answer and found:
+            return found
+        title = clean_title(answer)
+        if title:
+            return title
+        print("Lege titel.")
+
+
+def fix_citations(
+    wikitext: str,
+    ask: Callable[[str], str] | None = None,
+    lookup_title: Callable[[str, str], tuple[str | None, str]] = find_title,
+    language_templates: Callable[[set[str]], dict[str, str]] = lambda codes: {},
+) -> tuple[str, list[str], list[str]]:
+    """Herstel Citeer web zonder url of titel; geeft (tekst, wijzigingen, meldingen).
+
+    - geen url, wel archiefurl: archiefurl wordt de url
+    - geen url: omzetten naar een gewone bronvermelding zonder sjabloon
+    - geen titel: titel opzoeken (pagina, archiefurl, Wayback Machine) en laten
+      bevestigen; anders een titel uit de url voorstellen of laten intypen
+    """
+    ask = ask or input
+    code = mwparserfromhell.parse(wikitext)
+    templates = code.filter_templates(matches=is_citeer_web)
+    broken = [
+        occ
+        for occ in locate(wikitext, templates)
+        if not param(occ.tag, "url") or not param(occ.tag, "titel")
+    ]
+    codes = {language_code(occ.tag) for occ in broken} - {""}
+    existing = language_templates(codes) if codes else {}
+
+    converted, archived, titled, unwrapped = 0, 0, 0, 0
+    notes = []
+    for occ in broken:
+        template = occ.tag
+        if not param(template, "url") and param(template, "archiefurl"):
+            set_param(template, "url", param(template, "archiefurl"))
+            archived += 1
+
+        url = param(template, "url")
+        if not url:
+            text, lost = plain_citation(template, existing)
+            if not text:
+                notes.append(f"Lege Citeer web op regel {occ.line}, overgeslagen.")
+                continue
+            if lost:
+                notes.append(f"Regel {occ.line}: niet overgenomen: {', '.join(lost)}")
+            code.replace(template, text)
+            converted += 1
+            continue
+
+        if not param(template, "titel"):
+            if unwrap_myprivacy(url) != url:
+                url = unwrap_myprivacy(url)
+                set_param(template, "url", url)
+                unwrapped += 1
+            found, info = lookup_title(url, param(template, "archiefurl"))
+            title = ask_title(occ, url, found, info, ask)
+            if title is None:
+                notes.append(
+                    f"Citeer web zonder titel op regel {occ.line} overgeslagen."
+                )
+                continue
+            set_param(template, "titel", title)
+            titled += 1
+
+    changes = []
+    if converted:
+        changes.append(
+            f"{converted}x Citeer web zonder url omgezet naar gewone bronvermelding"
+        )
+    if archived:
+        changes.append(f"{archived}x archiefurl als url gebruikt in Citeer web")
+    if unwrapped:
+        changes.append(f"{unwrapped}x myprivacy-url vervangen door artikel-url")
+    if titled:
+        changes.append(f"{titled}x ontbrekende titel aangevuld in Citeer web")
+    return str(code), changes, notes
+
+
 # --- referenties in de infobox -----------------------------------------------
 
 
@@ -532,7 +964,7 @@ def build_summary(changes: list[str]) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Los referentiefouten op: dubbele definities en refs in de infobox."
+        description="Los referentiefouten op: dubbele definities, Citeer web zonder url/titel en refs in de infobox."
     )
     parser.add_argument("page", nargs="?", help="paginanaam (Diggy Dex) of URL")
     parser.add_argument(
@@ -553,7 +985,7 @@ def main() -> None:
         "-y",
         "--yes",
         action="store_true",
-        help="opslaan zonder bevestiging (keuzes bij dubbele refs worden nog wel gevraagd)",
+        help="opslaan zonder bevestiging (keuzes bij dubbele refs en titels worden nog wel gevraagd)",
     )
     parser.add_argument(
         "-m", "--summary", help="bewerkingssamenvatting (standaard: automatisch)"
@@ -574,10 +1006,14 @@ def main() -> None:
 
     try:
         new, changes = fix_duplicates(page.text)
+        new, citation_changes, notes = fix_citations(
+            new, language_templates=client.language_templates
+        )
     except (EOFError, KeyboardInterrupt):
         sys.exit("\nAfgebroken, niets gewijzigd.")
-    new, infobox_changes, notes = fix_refs(new)
-    changes += infobox_changes
+    new, infobox_changes, infobox_notes = fix_refs(new)
+    changes += citation_changes + infobox_changes
+    notes += infobox_notes
     print()
     for message in notes:
         print(f"  - {message}")
