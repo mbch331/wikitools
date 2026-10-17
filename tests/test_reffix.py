@@ -1,3 +1,4 @@
+import mwparserfromhell
 import pytest
 
 import reffix
@@ -54,7 +55,7 @@ def test_moves_full_ref_to_first_use_in_body():
         f'<ref name="Sterk">{CITE}</ref>',
         'Eerste.<ref name="Sterk"/> Tweede.<ref name="Sterk" />',
     )
-    new, messages = reffix.fix_refs(old)
+    new, messages, _ = reffix.fix_refs(old)
 
     assert '[[Iemand Anders]]<ref name="Sterk"/>\n' in new
     assert f'Eerste.<ref name="Sterk">{CITE}</ref> Tweede.<ref name="Sterk" />' in new
@@ -64,7 +65,7 @@ def test_moves_full_ref_to_first_use_in_body():
 
 def test_unquoted_and_spaced_name_is_matched():
     old = article(f"<ref name=Sterk>{CITE}</ref>", 'Tekst.<ref name = "Sterk" />')
-    new, _ = reffix.fix_refs(old)
+    new, _, _ = reffix.fix_refs(old)
 
     assert f'Tekst.<ref name = "Sterk">{CITE}</ref>' in new
     assert "[[Iemand Anders]]<ref name=Sterk/>" in new
@@ -72,43 +73,43 @@ def test_unquoted_and_spaced_name_is_matched():
 
 def test_ref_already_full_in_body_is_untouched():
     old = article('<ref name="Sterk"/>', f'Tekst.<ref name="Sterk">{CITE}</ref>')
-    new, messages = reffix.fix_refs(old)
+    new, changes, notes = reffix.fix_refs(old)
 
     assert new == old
-    assert messages == []
+    assert changes == notes == []
 
 
 def test_ref_defined_twice_is_skipped():
     old = article(
         f'<ref name="Sterk">{CITE}</ref>', f'Tekst.<ref name="Sterk">{CITE}</ref>'
     )
-    new, messages = reffix.fix_refs(old)
+    new, _, notes = reffix.fix_refs(old)
 
     assert new == old
-    assert "al volledig" in messages[0]
+    assert "al volledig" in notes[0]
 
 
 def test_ref_not_reused_in_body_is_skipped():
     old = article(f'<ref name="Sterk">{CITE}</ref>', "Tekst zonder bronnen.")
-    new, messages = reffix.fix_refs(old)
+    new, _, notes = reffix.fix_refs(old)
 
     assert new == old
-    assert "niet hergebruikt" in messages[0]
+    assert "niet hergebruikt" in notes[0]
 
 
 def test_unnamed_ref_in_infobox_is_untouched():
     old = article(f"<ref>{CITE}</ref>", "Tekst.")
-    new, messages = reffix.fix_refs(old)
+    new, changes, notes = reffix.fix_refs(old)
 
     assert new == old
-    assert messages == []
+    assert changes == notes == []
 
 
 def test_ref_nested_in_template_inside_infobox():
     old = article(
         f'{{{{nowrap|x<ref name="Sterk">{CITE}</ref>}}}}', 'Tekst.<ref name="Sterk"/>'
     )
-    new, _ = reffix.fix_refs(old)
+    new, _, _ = reffix.fix_refs(old)
 
     assert f'Tekst.<ref name="Sterk">{CITE}</ref>' in new
     assert '{{nowrap|x<ref name="Sterk"/>}}' in new
@@ -119,7 +120,7 @@ def test_multiple_refs_are_all_fixed():
         f'<ref name="A">{CITE}</ref><ref name="B">{{{{citeer boek}}}}</ref>',
         'Een.<ref name="B"/> Twee.<ref name="A"/>',
     )
-    new, messages = reffix.fix_refs(old)
+    new, messages, _ = reffix.fix_refs(old)
 
     assert '<ref name="A"/><ref name="B"/>' in new
     assert 'Een.<ref name="B">{{citeer boek}}</ref>' in new
@@ -129,10 +130,173 @@ def test_multiple_refs_are_all_fixed():
 
 def test_page_without_infobox():
     old = 'Tekst.<ref name="Sterk"/>'
-    new, messages = reffix.fix_refs(old)
+    new, _, notes = reffix.fix_refs(old)
 
     assert new == old
-    assert messages == ["Geen infobox gevonden."]
+    assert notes == ["Geen infobox gevonden."]
+
+
+# --- fix_duplicates ----------------------------------------------------------
+
+V1 = "{{citeer web|url=https://a.example/|titel=A|datum=2023}}"
+V2 = "{{citeer web|url=https://b.example/|titel=B|datum=2023}}"
+V3 = "{{citeer web|url=https://a.example/x|titel=A|datum=2023}}"
+
+DUPES = (
+    "== Inleiding ==\n"
+    f'Een.<ref name="X">{V1}</ref> Twee.<ref name="X"/>\n'
+    "== Tabel ==\n"
+    f'Drie.<ref name="X">{V2}</ref>\n'
+    f'Vier.<ref name="X">{V3}</ref> Vijf.<ref name="X">{V1}</ref>\n'
+)
+
+
+def answers(*values):
+    """Nep-input: geeft de antwoorden op volgorde, daarna EOF (zoals Ctrl+D)."""
+    it = iter(values)
+
+    def ask(prompt):
+        try:
+            return next(it)
+        except StopIteration:
+            raise EOFError from None
+
+    return ask
+
+
+def conflicts(text):
+    return reffix.find_conflicts(mwparserfromhell.parse(text), text)
+
+
+def test_find_conflicts_groups_variants():
+    (conflict,) = conflicts(DUPES)
+
+    assert conflict.name == "X"
+    assert [v.contents for v in conflict.variants] == [V1, V2, V3]
+    assert [o.line for o in conflict.variants[0].definitions] == [2, 5]
+    assert conflict.variants[1].definitions[0].section == "Tabel"
+    assert conflict.variants[1].definitions[0].context == "Drie."
+    assert [o.line for o in conflict.reuses] == [2]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f'<ref name="X">{V1}</ref><ref name="X">{V1}</ref>',  # identiek
+        f'<ref name="X">{V1}</ref><ref name="X"> {V1}\n</ref>',  # alleen witruimte
+        f'<ref name="X">{V1}</ref><ref name="X" group="n">{V2}</ref>',  # andere groep
+        f'<ref name="X">{V1}</ref><ref name="Y">{V2}</ref>',  # andere naam
+    ],
+)
+def test_no_conflict(text):
+    assert conflicts(text) == []
+
+
+def test_merge_all_into_first_variant():
+    new, changes = reffix.fix_duplicates(DUPES, answers("", "", ""))
+
+    assert new == (
+        "== Inleiding ==\n"
+        f'Een.<ref name="X">{V1}</ref> Twee.<ref name="X"/>\n'
+        "== Tabel ==\n"
+        'Drie.<ref name="X"/>\n'
+        'Vier.<ref name="X"/> Vijf.<ref name="X"/>\n'
+    )
+    assert changes == ['ref "X" samengevoegd']
+
+
+def test_keep_other_variant_puts_it_at_first_definition():
+    new, _ = reffix.fix_duplicates(DUPES, answers("2", "", ""))
+
+    assert f'Een.<ref name="X">{V2}</ref>' in new
+    assert new.count("<ref") == 5
+    assert new.count(V2) == 1
+    assert V1 not in new and V3 not in new
+
+
+def test_rename_variant_with_suggested_name():
+    # Variant 1 houdt de naam, variant 2 hernoemen (h), variant 3 samenvoegen
+    new, changes = reffix.fix_duplicates(DUPES, answers("1", "h", ""))
+
+    assert f'Drie.<ref name="X-2">{V2}</ref>' in new
+    assert 'Vier.<ref name="X"/> Vijf.<ref name="X"/>' in new
+    assert changes == ['ref "X" samengevoegd', 'ref "X" deels hernoemd naar "X-2"']
+
+
+def test_rename_variant_with_multiple_definitions():
+    # Variant 1 (regel 2 en 5) krijgt een nieuwe naam; variant 2 houdt "X"
+    new, _ = reffix.fix_duplicates(DUPES, answers("2", "Nieuw", ""))
+
+    assert f'Een.<ref name="Nieuw">{V1}</ref> Twee.<ref name="X"/>' in new
+    assert f'Drie.<ref name="X">{V2}</ref>' in new
+    assert 'Vier.<ref name="X"/> Vijf.<ref name="Nieuw"/>' in new
+
+
+def test_suggested_name_skips_existing_names():
+    text = DUPES + 'Zes.<ref name="X-2">{{citeer boek}}</ref>\n'
+    new, _ = reffix.fix_duplicates(text, answers("1", "h", ""))
+
+    assert f'Drie.<ref name="X-3">{V2}</ref>' in new
+
+
+def test_invalid_answers_are_asked_again(capsys):
+    new, _ = reffix.fix_duplicates(
+        DUPES, answers("9", "abc", "1", 'met"quote', "X", "Goed", "")
+    )
+
+    assert f'Drie.<ref name="Goed">{V2}</ref>' in new
+    out = capsys.readouterr().out
+    assert out.count("Ongeldige keuze") == 2
+    assert "mag geen" in out
+    assert "al in gebruik" in out
+
+
+def test_skip_conflict():
+    new, changes = reffix.fix_duplicates(DUPES, answers("o"))
+
+    assert new == DUPES
+    assert changes == []
+
+
+def test_describe_shows_variants_and_differences():
+    text = reffix.describe(conflicts(DUPES)[0])
+
+    assert "4x gedefinieerd met 3 verschillende inhouden" in text
+    assert f"[2] {V2}" in text
+    assert "regel 4 (§ Tabel): Drie." in text
+    assert "url:" in text and "titel:" in text
+    assert "datum:" not in text  # gelijk in alle varianten
+
+
+def test_template_differences_only_for_single_templates():
+    variants = [reffix.Variant("{{a|x=1}}"), reffix.Variant("tekst {{a|x=2}}")]
+    assert reffix.template_differences(variants) == []
+
+    variants = [reffix.Variant("{{a|x=1|y=1}}"), reffix.Variant("{{b|x=2|y=1|z=3}}")]
+    assert reffix.template_differences(variants) == [
+        ("(sjabloon)", ["a", "b"]),
+        ("x", ["1", "2"]),
+        ("z", ["—", "3"]),
+    ]
+
+
+def test_duplicate_in_infobox_then_moved_to_body():
+    old = article(
+        f'<ref name="Sterk">{V1}</ref>', f'Tekst.<ref name="Sterk">{V2}</ref>'
+    )
+    text, _ = reffix.fix_duplicates(old, answers("2", ""))
+    new, changes, _ = reffix.fix_refs(text)
+
+    assert '[[Iemand Anders]]<ref name="Sterk"/>' in new
+    assert f'Tekst.<ref name="Sterk">{V2}</ref>' in new
+    assert changes == ['ref "Sterk" uit infobox naar tekst verplaatst']
+
+
+def test_build_summary_is_truncated():
+    summary = reffix.build_summary([f'ref "{i}" samengevoegd' for i in range(100)])
+
+    assert summary.startswith(reffix.SUMMARY_PREFIX)
+    assert len(summary) <= reffix.MAX_SUMMARY
 
 
 # --- WikiClient / main (zonder netwerk) -------------------------------------
@@ -282,11 +446,12 @@ def run(monkeypatch):
     monkeypatch.setenv("WIKI_PASS", "geheim")
     monkeypatch.setattr(reffix, "load_dotenv", lambda *a, **k: None)
 
+    fake_input = answers
+
     def _run(argv, content=FIXABLE, answers=()):
         session = FakeSession(content=content)
         monkeypatch.setattr(reffix.requests, "Session", lambda: session)
-        inputs = iter(answers)
-        monkeypatch.setattr("builtins.input", lambda prompt: next(inputs))
+        monkeypatch.setattr("builtins.input", fake_input(*answers))
         monkeypatch.setattr("sys.argv", ["reffix.py", *argv])
         reffix.main()
         return session
@@ -299,7 +464,9 @@ def test_main_prompts_for_page_and_saves_after_confirmation(run, capsys):
 
     (edit,) = session.posts("edit")
     assert edit["text"] == reffix.fix_refs(FIXABLE)[0]
-    assert edit["summary"] == reffix.DEFAULT_SUMMARY
+    assert edit["summary"] == reffix.build_summary(
+        ['ref "Sterk" uit infobox naar tekst verplaatst']
+    )
     assert "diff=124&oldid=123" in capsys.readouterr().out
 
 
@@ -336,3 +503,16 @@ def test_main_missing_credentials(run, monkeypatch):
     monkeypatch.delenv("WIKI_PASS")
     with pytest.raises(SystemExit, match="WIKI_PASS"):
         run(["Iemand", "-y"])
+
+
+def test_main_resolves_duplicates(run):
+    session = run(["Iemand", "-y"], content=DUPES, answers=["1", "h", ""])
+
+    (edit,) = session.posts("edit")
+    assert '<ref name="X-2">' in edit["text"]
+    assert 'deels hernoemd naar "X-2"' in edit["summary"]
+
+
+def test_main_abort_during_questions(run):
+    with pytest.raises(SystemExit, match="Afgebroken"):
+        run(["Iemand"], content=DUPES, answers=[])
