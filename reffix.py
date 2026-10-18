@@ -17,6 +17,26 @@
    eerste gebruik in de tekst. Zo blijft de referentie werken, ook als de
    infobox-parameter niet (meer) getoond wordt.
 
+4. Numerieke namen ("Onjuist label <ref>; de naam mag niet slechts een geheel
+   getal zijn"): <ref name="2018"> wordt <ref name=":2018">.
+
+5. Groep zonder lijst ("Er bestaat een label <ref> voor de groep X, maar er is
+   geen bijbehorend label <references group=X/>"): {{References|group=X}}
+   wordt toegevoegd in de appendix, of anders direct onder {{References}}.
+
+6. Geneste referenties: een <ref> met daarin een <ref>, {{Sfn}} of {{Efn}}
+   werkt niet (en geeft vaak een misleidende melding als bij 5). De buitenste
+   wordt {{Efn|...}} (groep kleine-letter) of {{#tag:ref|...}}.
+
+7. Lege referenties: <ref />, <ref></ref> (zonder naam) worden verwijderd.
+
+8. Citeer tijdschrift zonder datum ("vanwege ontbrekende parameter datum"),
+   maar met jaar: jaar wordt datum.
+
+Bijkomend: als er iets gewijzigd wordt, worden Engelse citeersjablonen
+({{Cite web}} enz.) meteen hernoemd naar de Nederlandse ({{Citeer web}} enz.).
+Dat alleen is geen reden voor een bewerking.
+
 De wijziging wordt na bevestiging opgeslagen met het account uit .env
 (WIKI_USER en WIKI_PASS; bij voorkeur een bot-wachtwoord, Speciaal:BotPasswords).
 
@@ -258,6 +278,222 @@ def rename(tag, name: str) -> None:
     attr = tag.get("name")
     attr.value = name
     attr.quotes = '"'
+
+
+# --- numerieke namen ----------------------------------------------------------
+
+
+def fix_numeric_names(wikitext: str) -> tuple[str, list[str], list[str]]:
+    """Zet een dubbele punt voor namen die alleen uit cijfers bestaan.
+
+    Geeft (nieuwe tekst, wijzigingen, meldingen) terug.
+    """
+    code = mwparserfromhell.parse(wikitext)
+    refs = code.filter_tags(matches=is_ref)
+    taken = {name for tag in refs if (name := ref_name(tag))}
+    by_name: dict[str, list] = {}
+    for tag in refs:
+        name = ref_name(tag)
+        if name and re.fullmatch(r"[0-9]+", name):
+            by_name.setdefault(name, []).append(tag)
+
+    changes, notes = [], []
+    for name, tags in by_name.items():
+        new_name = f":{name}"
+        if new_name in taken:
+            notes.append(f'"{name}": de naam "{new_name}" bestaat al, overgeslagen.')
+            continue
+        for tag in tags:
+            rename(tag, new_name)
+        taken.add(new_name)
+        changes.append(f'ref "{name}" hernoemd naar "{new_name}"')
+    return str(code), changes, notes
+
+
+# --- lege referenties ------------------------------------------------------
+
+
+def fix_empty_refs(wikitext: str) -> tuple[str, list[str], list[str]]:
+    """Verwijder refs zonder naam en zonder inhoud (<ref />, <ref></ref>).
+
+    Geeft (nieuwe tekst, wijzigingen, meldingen) terug.
+    """
+    code = mwparserfromhell.parse(wikitext)
+    empty = [
+        tag
+        for tag in code.filter_tags(matches=is_ref)
+        if not ref_name(tag) and is_empty(tag)
+    ]
+    for tag in empty:
+        code.remove(tag)
+    changes = [f"{len(empty)}x lege ref verwijderd"] if empty else []
+    return str(code), changes, []
+
+
+# --- groepen zonder referentielijst ----------------------------------------
+
+# Sjabloon:References en de doorverwijzingen ernaartoe (kleine letters)
+REFERENCES = {"references", "referenties", "refs", "reflist"}
+# Sjablonen met een vaste groep: {{Efn}} maakt refs, {{Notelist}} de lijst
+EFN_GROUP = {"efn": "kleine-letter"}
+NOTELIST_GROUP = {"notelist": "kleine-letter"}
+
+
+def template_name(template) -> str:
+    return str(template.name).strip().replace("_", " ").lower()
+
+
+def template_group(template, default: str = "") -> str:
+    if not template.has("group"):
+        return default
+    return str(template.get("group").value).strip().strip("\"'").strip()
+
+
+def is_references_tag(node) -> bool:
+    return str(node.tag).strip().lower() == "references"
+
+
+def is_list(node) -> bool:
+    """{{References}}, {{Notelist}} of <references/>."""
+    if isinstance(node, mwparserfromhell.nodes.Tag):
+        return is_references_tag(node)
+    return template_name(node) in REFERENCES | NOTELIST_GROUP.keys()
+
+
+def list_group(node) -> str:
+    if isinstance(node, mwparserfromhell.nodes.Tag):
+        return ref_group(node).strip("\"'")
+    return template_group(node, NOTELIST_GROUP.get(template_name(node), ""))
+
+
+def used_groups(code) -> list[str]:
+    groups = [ref_group(tag).strip("\"'") for tag in code.filter_tags(matches=is_ref)]
+    groups += [
+        EFN_GROUP[name]
+        for template in code.filter_templates()
+        if (name := template_name(template)) in EFN_GROUP
+    ]
+    return list(dict.fromkeys(g for g in groups if g))
+
+
+def lists(code) -> list:
+    nodes = mwparserfromhell.nodes
+    return [n for n in code.filter(forcetype=(nodes.Tag, nodes.Template)) if is_list(n)]
+
+
+def appendix_contents(template) -> str:
+    return str(template.get("2").value).strip() if template.has("2") else ""
+
+
+def fix_missing_groups(wikitext: str) -> tuple[str, list[str], list[str]]:
+    """Voeg {{References|group=X}} toe voor groepen zonder referentielijst.
+
+    In de appendix direct na de hoofdlijst (of aan het eind van de appendix),
+    zonder appendix direct na de hoofdlijst. Een lege {{Appendix}} krijgt
+    {{References}} en de nieuwe lijst als inhoud. Geeft (tekst, wijzigingen,
+    meldingen) terug.
+    """
+    code = mwparserfromhell.parse(wikitext)
+    listed = {list_group(node) for node in lists(code)}
+    missing = [g for g in used_groups(code) if g not in listed]
+    if not missing:
+        return wikitext, [], []
+
+    appendices = [t for t in code.filter_templates() if template_name(t) == "appendix"]
+    appendix = next((t for t in appendices if appendix_contents(t)), None)
+    if appendix is None and appendices:
+        # Zonder inhoud toont {{Appendix}} zelf {{References}}; vul die expliciet in
+        lines = "".join(f"\n{{{{References|group={g}}}}}" for g in missing)
+        contents = f"\n{{{{References}}}}{lines}\n"
+        if appendices[0].has("2"):
+            appendices[0].get("2").value = contents
+        else:
+            appendices[0].add("2", contents)
+        changes = [f'referentielijst voor groep "{g}" toegevoegd' for g in missing]
+        return str(code), changes, []
+    scope = appendix.get("2").value if appendix else code
+    main = next((n for n in lists(scope) if list_group(n) == ""), None)
+    if main is None and appendix is None:
+        return (
+            wikitext,
+            [],
+            [
+                f'Groep "{g}" heeft geen lijst en er is geen {{{{References}}}} '
+                "om die onder te zetten, overgeslagen."
+                for g in missing
+            ],
+        )
+
+    name = "References"
+    if isinstance(main, mwparserfromhell.nodes.Template):
+        name = str(main.name).strip()
+    addition = "".join(f"\n{{{{{name}|group={g}}}}}" for g in missing)
+    if main is not None:
+        scope.insert_after(main, addition)
+    elif appendix is not None:
+        value = str(scope)
+        stripped = value.rstrip()
+        appendix.get("2").value = stripped + addition + value[len(stripped) :]
+    changes = [f'referentielijst voor groep "{g}" toegevoegd' for g in missing]
+    return str(code), changes, []
+
+
+# --- geneste referenties ---------------------------------------------------
+
+# Sjablonen die zelf een <ref> maken (kleine letters)
+REF_TEMPLATES = {"sfn", "sfnp", "efn", "refn", "r"}
+
+
+def makes_ref(node) -> bool:
+    if isinstance(node, mwparserfromhell.nodes.Tag):
+        return is_ref(node)
+    if isinstance(node, mwparserfromhell.nodes.Template):
+        name = template_name(node)
+        return name in REF_TEMPLATES or name.startswith("#tag:ref")
+    return False
+
+
+def as_template(tag) -> str | None:
+    """De ref als {{Efn}} of {{#tag:ref}}; None als de inhoud dat niet toelaat."""
+    contents = mwparserfromhell.parse(str(tag.contents).strip())
+    top_text = "".join(
+        str(n) for n in contents.nodes if isinstance(n, mwparserfromhell.nodes.Text)
+    )
+    if "{{" in top_text or "}}" in top_text:
+        return None
+    for node in contents.nodes:
+        if isinstance(node, mwparserfromhell.nodes.Text):
+            node.value = node.value.replace("|", "{{!}}")
+    text = str(contents)
+    group, name = ref_group(tag), ref_name(tag)
+    if group == EFN_GROUP["efn"]:
+        param = f"1={text}" if "=" in top_text else text
+        return f"{{{{Efn|{param}" + (f"|name={name}" if name else "") + "}}"
+    attrs = (f"|group={group}" if group else "") + (f"|name={name}" if name else "")
+    return f"{{{{#tag:ref|{text}{attrs}}}}}"
+
+
+def fix_nested_refs(wikitext: str) -> tuple[str, list[str], list[str]]:
+    """Zet een <ref> met een geneste referentie om naar een sjabloon.
+
+    Geeft (nieuwe tekst, wijzigingen, meldingen) terug.
+    """
+    code = mwparserfromhell.parse(wikitext)
+    changes, notes = [], []
+    for occ in locate(wikitext, code.filter_tags(matches=is_ref)):
+        tag = occ.tag
+        if is_empty(tag) or not tag.contents.filter(matches=makes_ref):
+            continue
+        replacement = as_template(tag)
+        if replacement is None:
+            notes.append(
+                f"Geneste ref op regel {occ.line} niet omgezet: lastige inhoud."
+            )
+            continue
+        code.replace(tag, replacement)
+        target = "{{Efn}}" if replacement.startswith("{{Efn") else "{{#tag:ref}}"
+        changes.append(f"ref met geneste ref omgezet naar {target}")
+    return str(code), list(dict.fromkeys(changes)), notes
 
 
 # --- dubbel gedefinieerde referenties ----------------------------------------
@@ -829,6 +1065,53 @@ def ask_title(
         print("Lege titel.")
 
 
+def canonical(name: str) -> str:
+    """De hoofdnaam van een parameter (archiveurl -> archiefurl)."""
+    return next((key for key, aliases in ALIASES.items() if name in aliases), name)
+
+
+def unnest_citation(outer) -> tuple[Any, list[str]] | None:
+    """Een Citeer web met een complete Citeer web als url: geef de binnenste.
+
+    Parameters van de buitenste die de binnenste mist, worden overgenomen.
+    Geeft (binnenste sjabloon, afwijkende parameters) terug, of None.
+    """
+    url = next((outer.get(a).value for a in ALIASES["url"] if outer.has(a)), None)
+    if url is None:
+        return None
+    inner = next(
+        iter(url.filter_templates(recursive=False, matches=is_citeer_web)), None
+    )
+    if inner is None:
+        return None
+    conflicts = []
+    for p in outer.params:
+        name = canonical(str(p.name).strip())
+        value = str(p.value).strip()
+        if name == "url" or not value:
+            continue
+        existing = param(inner, name)
+        if not existing and any(inner.has(a) for a in ALIASES.get(name, [name])):
+            set_param(inner, name, value)  # lege parameter vullen
+        elif not existing:
+            inner.add(name, value)
+        elif existing != value:
+            conflicts.append(name)
+    return inner, conflicts
+
+
+def name_positional_url(template) -> bool:
+    """Maak van een naamloze eerste parameter met een url de parameter url."""
+    if not template.has("1") or template.get("1").showkey:
+        return False
+    first = template.get("1")
+    if not re.match(r"\s*(https?:)?//", str(first.value)):
+        return False
+    first.name = "url"
+    first.showkey = True
+    return True
+
+
 def fix_citations(
     wikitext: str,
     ask: Callable[[str], str] | None = None,
@@ -838,12 +1121,30 @@ def fix_citations(
     """Herstel Citeer web zonder url of titel; geeft (tekst, wijzigingen, meldingen).
 
     - geen url, wel archiefurl: archiefurl wordt de url
+    - een complete Citeer web als url van een andere: de binnenste blijft over
+    - url als naamloze parameter ({{Citeer web|https://...}}): wordt url=
+    - geen enkele parameter ingevuld: verwijderen (met de ref als die leeg wordt)
     - geen url: omzetten naar een gewone bronvermelding zonder sjabloon
     - geen titel: titel opzoeken (pagina, archiefurl, Wayback Machine) en laten
       bevestigen; anders een titel uit de url voorstellen of laten intypen
     """
     ask = ask or input
     code = mwparserfromhell.parse(wikitext)
+    notes = []
+    unnested = 0
+    for outer in code.filter_templates(matches=is_citeer_web):
+        result = unnest_citation(outer)
+        if result is None:
+            continue
+        inner, conflicts = result
+        if conflicts:
+            notes.append(
+                f"Geneste Citeer web: buitenste {', '.join(conflicts)} "
+                "wijkt af, binnenste aangehouden."
+            )
+        code.replace(outer, inner)
+        unnested += 1
+
     templates = code.filter_templates(matches=is_citeer_web)
     broken = [
         occ
@@ -853,13 +1154,34 @@ def fix_citations(
     codes = {language_code(occ.tag) for occ in broken} - {""}
     existing = language_templates(codes) if codes else {}
 
-    converted, archived, titled, unwrapped = 0, 0, 0, 0
-    notes = []
+    converted, archived, titled, unwrapped, removed, named = 0, 0, 0, 0, 0, 0
     for occ in broken:
         template = occ.tag
+        if not param(template, "url") and name_positional_url(template):
+            named += 1
         if not param(template, "url") and param(template, "archiefurl"):
             set_param(template, "url", param(template, "archiefurl"))
             archived += 1
+
+        if not any(str(p.value).strip() for p in template.params):
+            parent = next(
+                (
+                    t
+                    for t in code.filter_tags(matches=is_ref)
+                    if t.contents.contains(template)
+                ),
+                None,
+            )
+            code.remove(template)
+            removed += 1
+            if parent is not None and not str(parent.contents).strip():
+                if ref_name(parent):
+                    notes.append(
+                        f'Regel {occ.line}: ref "{ref_name(parent)}" is nu leeg.'
+                    )
+                else:
+                    code.remove(parent)
+            continue
 
         url = param(template, "url")
         if not url:
@@ -889,6 +1211,12 @@ def fix_citations(
             titled += 1
 
     changes = []
+    if named:
+        changes.append(f"{named}x parameternaam url toegevoegd in Citeer web")
+    if removed:
+        changes.append(f"{removed}x lege Citeer web verwijderd")
+    if unnested:
+        changes.append(f"{unnested}x geneste Citeer web rechtgezet")
     if converted:
         changes.append(
             f"{converted}x Citeer web zonder url omgezet naar gewone bronvermelding"
@@ -900,6 +1228,43 @@ def fix_citations(
     if titled:
         changes.append(f"{titled}x ontbrekende titel aangevuld in Citeer web")
     return str(code), changes, notes
+
+
+# --- Citeer tijdschrift zonder datum ----------------------------------------
+
+# Sjabloon:Citeer tijdschrift en de doorverwijzingen ernaartoe (kleine letters)
+CITEER_TIJDSCHRIFT = {"citeer tijdschrift", "ref tijdschrift", "cite magazine"}
+
+
+def fix_journal_dates(wikitext: str) -> tuple[str, list[str], list[str]]:
+    """Citeer tijdschrift met jaar maar zonder datum: hernoem jaar naar datum.
+
+    Geeft (nieuwe tekst, wijzigingen, meldingen) terug.
+    """
+    code = mwparserfromhell.parse(wikitext)
+    fixed = 0
+    for template in code.filter_templates():
+        if template_name(template) not in CITEER_TIJDSCHRIFT:
+            continue
+        if param(template, "datum"):
+            continue
+        year = next(
+            (
+                template.get(a)
+                for a in ALIASES["jaar"]
+                if template.has(a) and str(template.get(a).value).strip()
+            ),
+            None,
+        )
+        if year is None:
+            continue
+        for alias in ALIASES["datum"]:
+            if template.has(alias):
+                template.remove(alias)
+        year.name = str(year.name).replace(str(year.name).strip(), "datum")
+        fixed += 1
+    changes = [f"{fixed}x jaar vervangen door datum in Citeer tijdschrift"]
+    return str(code), changes if fixed else [], []
 
 
 # --- referenties in de infobox -----------------------------------------------
@@ -957,6 +1322,34 @@ def fix_refs(wikitext: str) -> tuple[str, list[str], list[str]]:
     return str(code), changes, notes
 
 
+# --- bijkomend: Engelse citeersjablonen hernoemen ---------------------------
+
+CITE_TEMPLATES = {
+    "Cite web": "Citeer web",
+    "Cite news": "Citeer nieuws",
+    "Cite book": "Citeer boek",
+    "Cite journal": "Citeer journal",
+    "Cite magazine": "Citeer tijdschrift",
+}
+
+
+def rename_cite_templates(wikitext: str) -> tuple[str, list[str]]:
+    """Hernoem {{Cite web}} enz. naar {{Citeer web}} enz.
+
+    Geeft (nieuwe tekst, wijzigingen) terug.
+    """
+    changes = []
+    for old, new in CITE_TEMPLATES.items():
+        pattern = re.compile(
+            r"\{\{\s*" + re.escape(old).replace(r"\ ", r"[ _]+") + r"(\s*[|}])",
+            re.IGNORECASE,
+        )
+        wikitext, count = pattern.subn("{{" + new + r"\1", wikitext)
+        if count:
+            changes.append(f"{count}x {{{{{old}}}}} hernoemd naar {{{{{new}}}}}")
+    return wikitext, changes
+
+
 def build_summary(changes: list[str]) -> str:
     summary = SUMMARY_PREFIX + "; ".join(changes)
     return summary if len(summary) <= MAX_SUMMARY else summary[: MAX_SUMMARY - 1] + "…"
@@ -964,7 +1357,7 @@ def build_summary(changes: list[str]) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Los referentiefouten op: dubbele definities, Citeer web zonder url/titel en refs in de infobox."
+        description="Los referentiefouten op: numerieke namen, lege refs, tijdschrift zonder datum, geneste refs, groepen zonder lijst, dubbele definities, Citeer web zonder url/titel en refs in de infobox."
     )
     parser.add_argument("page", nargs="?", help="paginanaam (Diggy Dex) of URL")
     parser.add_argument(
@@ -1005,15 +1398,29 @@ def main() -> None:
     print(f"Pagina: {page.title} ({site})")
 
     try:
-        new, changes = fix_duplicates(page.text)
-        new, citation_changes, notes = fix_citations(
+        new, changes, notes = fix_numeric_names(page.text)
+        new, empty_changes, _ = fix_empty_refs(new)
+        changes += empty_changes
+        new, nested_changes, nested_notes = fix_nested_refs(new)
+        new, group_changes, group_notes = fix_missing_groups(new)
+        changes += nested_changes
+        notes += nested_notes
+        changes += group_changes
+        notes += group_notes
+        new, duplicate_changes = fix_duplicates(new)
+        new, citation_changes, citation_notes = fix_citations(
             new, language_templates=client.language_templates
         )
     except (EOFError, KeyboardInterrupt):
         sys.exit("\nAfgebroken, niets gewijzigd.")
+    new, journal_changes, _ = fix_journal_dates(new)
+    changes += journal_changes
     new, infobox_changes, infobox_notes = fix_refs(new)
-    changes += citation_changes + infobox_changes
-    notes += infobox_notes
+    changes += duplicate_changes + citation_changes + infobox_changes
+    notes += citation_notes + infobox_notes
+    if new != page.text:
+        new, rename_changes = rename_cite_templates(new)
+        changes += rename_changes
     print()
     for message in notes:
         print(f"  - {message}")

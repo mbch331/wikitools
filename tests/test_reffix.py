@@ -413,6 +413,58 @@ def test_empty_citation_is_skipped():
     assert "Lege Citeer web" in notes[0]
 
 
+@pytest.mark.parametrize(
+    ("old", "expected", "notes"),
+    [
+        ("Tekst.<ref>{{Citeer web |url= |titel= |bezochtdatum=}}</ref> Meer.",
+         "Tekst. Meer.", []),
+        ("A<ref>{{Citeer web}}</ref>", "A", []),
+        ("A<ref>Zie {{cite web|url=}}.</ref>", "A<ref>Zie .</ref>", []),
+        ('A<ref name="x">{{Citeer web|url=}}</ref>', 'A<ref name="x"></ref>',
+         ['Regel 1: ref "x" is nu leeg.']),
+    ],
+)  # fmt: skip
+def test_citation_without_any_value_is_removed(old, expected, notes):
+    new, changes, got_notes = reffix.fix_citations(
+        old, ask=answers(), lookup_title=no_lookup
+    )
+
+    assert new == expected
+    assert changes == ["1x lege Citeer web verwijderd"]
+    assert got_notes == notes
+
+
+@pytest.mark.parametrize(
+    ("old", "expected"),
+    [
+        (
+            "{{Citeer web|https://www.top40.nl/dj-otzi|titel=Top 40 - DJ Ötzi}}",
+            "{{Citeer web|url=https://www.top40.nl/dj-otzi|titel=Top 40 - DJ Ötzi}}",
+        ),
+        (
+            "{{Citeer web| //example.org/x |titel=X}}",
+            "{{Citeer web|url= //example.org/x |titel=X}}",
+        ),
+    ],
+)
+def test_positional_url_gets_name(old, expected):
+    new, changes, notes = reffix.fix_citations(
+        old, ask=answers(), lookup_title=no_lookup
+    )
+
+    assert new == expected
+    assert changes == ["1x parameternaam url toegevoegd in Citeer web"]
+    assert notes == []
+
+
+def test_positional_non_url_is_not_named():
+    old = "{{Citeer web|Geen url|titel=X|werk=W}}"
+    new, changes, _ = reffix.fix_citations(old, ask=answers(), lookup_title=no_lookup)
+
+    assert "url=" not in new
+    assert changes == ["1x Citeer web zonder url omgezet naar gewone bronvermelding"]
+
+
 def test_complete_and_other_citations_are_untouched():
     old = (
         "<ref>{{Citeer web|url=https://a.example/|titel=A}}</ref>"
@@ -424,6 +476,39 @@ def test_complete_and_other_citations_are_untouched():
         [],
         [],
     )
+
+
+def test_nested_citation_is_unwrapped():
+    inner = (
+        "{{Citeer web |url=https://a.example/x |titel=X"
+        "|archiefurl=https://web.archive.org/web/2023/https://a.example/x"
+        "|archiefdatum=2023-06-01}}"
+    )
+    old = (
+        f"<ref>{{{{Citeer web |url={inner}s://a.example/x"
+        "|archiveurl=https://web.archive.org/web/2023/https://a.example/x"
+        "|archiefdatum=2023-06-01}}</ref>"
+    )
+    new, changes, notes = reffix.fix_citations(
+        old, ask=answers(), lookup_title=no_lookup
+    )
+
+    assert new == f"<ref>{inner}</ref>"
+    assert changes == ["1x geneste Citeer web rechtgezet"]
+    assert notes == []
+
+
+def test_nested_citation_takes_missing_and_reports_conflicting_params():
+    old = (
+        "{{Citeer web|url={{Citeer web|url=https://a.example/|titel=A}}"
+        "|titel=B|taal=en}}"
+    )
+    new, _, notes = reffix.fix_citations(old, ask=answers(), lookup_title=no_lookup)
+
+    assert new == "{{Citeer web|url=https://a.example/|titel=A|taal=en}}"
+    assert notes == [
+        "Geneste Citeer web: buitenste titel wijkt af, binnenste aangehouden."
+    ]
 
 
 URL = "https://example.org/nieuws/mooi-artikel-over-iets.html"
@@ -862,6 +947,242 @@ def test_edit_sends_conflict_protection():
     assert edit["minor"] == "1"
 
 
+# --- fix_numeric_names -----------------------------------------------------
+
+
+def test_numeric_names_get_colon():
+    old = (
+        'Een.<ref name="2018">{{citeer web|url=u|titel=t}}</ref> '
+        'Twee.<ref name="2018" /> Drie.<ref name=7/> '
+        '<ref name="2018b">x</ref><ref name="a1">y</ref>'
+    )
+    new, changes, notes = reffix.fix_numeric_names(old)
+
+    assert new == (
+        'Een.<ref name=":2018">{{citeer web|url=u|titel=t}}</ref> '
+        'Twee.<ref name=":2018" /> Drie.<ref name=":7"/> '
+        '<ref name="2018b">x</ref><ref name="a1">y</ref>'
+    )
+    assert changes == [
+        'ref "2018" hernoemd naar ":2018"',
+        'ref "7" hernoemd naar ":7"',
+    ]
+    assert notes == []
+
+
+def test_numeric_name_skipped_when_new_name_exists():
+    old = '<ref name="1">a</ref><ref name="1"/><ref name=":1">b</ref>'
+    new, changes, notes = reffix.fix_numeric_names(old)
+
+    assert new == old
+    assert changes == []
+    assert notes == ['"1": de naam ":1" bestaat al, overgeslagen.']
+
+
+def test_no_numeric_names():
+    old = '<ref name="geschiedenis">a</ref><ref>b</ref>'
+    assert reffix.fix_numeric_names(old) == (old, [], [])
+
+
+# --- fix_journal_dates -----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("old", "expected"),
+    [
+        (
+            "{{Citeer tijdschrift |titel=T|tijdschrift=S|jaar=2009|volume=85}}",
+            "{{Citeer tijdschrift |titel=T|tijdschrift=S|datum=2009|volume=85}}",
+        ),
+        (
+            "{{ref tijdschrift|titel=T| year = 2009 |datum=}}",
+            "{{ref tijdschrift|titel=T| datum = 2009 }}",
+        ),
+        (
+            "{{Cite magazine|titel=T|date=|jaar=|year=2001}}",
+            "{{Cite magazine|titel=T|jaar=|datum=2001}}",
+        ),
+    ],
+)
+def test_journal_year_becomes_date(old, expected):
+    new, changes, notes = reffix.fix_journal_dates(old)
+
+    assert new == expected
+    assert changes == ["1x jaar vervangen door datum in Citeer tijdschrift"]
+    assert notes == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "{{Citeer tijdschrift|titel=T|datum=2009-01-01|jaar=2009}}",
+        "{{Citeer tijdschrift|titel=T|date=2009}}",
+        "{{Citeer tijdschrift|titel=T|jaar=}}",
+        "{{Citeer boek|titel=T|jaar=2009}}",
+    ],
+)
+def test_journal_dates_untouched(text):
+    assert reffix.fix_journal_dates(text) == (text, [], [])
+
+
+# --- fix_empty_refs --------------------------------------------------------
+
+
+def test_empty_refs_are_removed():
+    old = (
+        'A.<ref /> B.<ref/> C.<ref></ref> D.<ref group="noot" /> '
+        'E.<ref name="x"/> F.<ref>bron</ref>'
+    )
+    new, changes, notes = reffix.fix_empty_refs(old)
+
+    assert new == 'A. B. C. D. E.<ref name="x"/> F.<ref>bron</ref>'
+    assert changes == ["4x lege ref verwijderd"]
+    assert notes == []
+
+
+def test_no_empty_refs():
+    old = '<ref name="x">a</ref><ref name="x"/>'
+    assert reffix.fix_empty_refs(old) == (old, [], [])
+
+
+# --- fix_nested_refs -------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("old", "expected"),
+    [
+        (
+            '<ref group="kleine-letter">Noot [[A|B]].{{Sfn|P|2000|p=1}}</ref>',
+            "{{Efn|Noot [[A|B]].{{Sfn|P|2000|p=1}}}}",
+        ),
+        (
+            '<ref group="kleine-letter" name="n">x = y<ref>bron</ref></ref>',
+            "{{Efn|1=x = y<ref>bron</ref>|name=n}}",
+        ),
+        (
+            '<ref group="noot">a | b{{efn|c}}</ref>',
+            "{{#tag:ref|a {{!}} b{{efn|c}}|group=noot}}",
+        ),
+        (
+            '<ref name="x">Zie {{sfn|P|2000}}</ref>',
+            "{{#tag:ref|Zie {{sfn|P|2000}}|name=x}}",
+        ),
+    ],
+)
+def test_nested_ref_becomes_template(old, expected):
+    new, changes, notes = reffix.fix_nested_refs(old)
+
+    assert new == expected
+    assert len(changes) == 1
+    assert notes == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '<ref group="kleine-letter">Noot {{Lang|de|x}}.</ref>',
+        "<ref>{{Citeer web|url=u|titel=t}}</ref>",
+        '<ref name="x"/>{{efn|a{{sfn|P|2000}}}}',
+    ],
+)
+def test_refs_without_nested_ref_are_untouched(text):
+    assert reffix.fix_nested_refs(text) == (text, [], [])
+
+
+def test_nested_ref_with_braces_in_text_is_reported():
+    old = "<ref>a }} b<ref>c</ref></ref>"
+    new, changes, notes = reffix.fix_nested_refs(old)
+
+    assert new == old
+    assert changes == []
+    assert "regel 1" in notes[0]
+
+
+# --- fix_missing_groups ----------------------------------------------------
+
+
+def test_efn_group_added_in_appendix_after_references():
+    old = (
+        "Tekst{{efn|Noot.<ref>bron</ref>}}.\n\n"
+        "{{Appendix|2=\n----\n{{References}}\n}}\n{{Commonscat|X}}"
+    )
+    new, changes, notes = reffix.fix_missing_groups(old)
+
+    assert new == (
+        "Tekst{{efn|Noot.<ref>bron</ref>}}.\n\n"
+        "{{Appendix|2=\n----\n{{References}}\n"
+        "{{References|group=kleine-letter}}\n}}\n{{Commonscat|X}}"
+    )
+    assert changes == ['referentielijst voor groep "kleine-letter" toegevoegd']
+    assert notes == []
+
+
+def test_ref_groups_added_after_main_list_without_appendix():
+    old = (
+        'A<ref group="noot">x</ref> B<ref group=bron>y</ref>\n'
+        "== Bronnen ==\n{{Reflist|2}}\n[[Categorie:X]]"
+    )
+    new, changes, _ = reffix.fix_missing_groups(old)
+
+    assert new.endswith(
+        "{{Reflist|2}}\n{{Reflist|group=noot}}\n{{Reflist|group=bron}}"
+        "\n[[Categorie:X]]"
+    )
+    assert len(changes) == 2
+
+
+def test_appendix_without_list_gets_group_at_end():
+    old = "A{{Efn|x}}\n{{Appendix|2=\n<references/>\n}}\n{{Appendix|noten|2=Tekst\n}}"
+    new, _, _ = reffix.fix_missing_groups(old)
+
+    assert new == (
+        "A{{Efn|x}}\n{{Appendix|2=\n<references/>\n"
+        "{{References|group=kleine-letter}}\n}}\n{{Appendix|noten|2=Tekst\n}}"
+    )
+
+    old = "A{{efn|x}}\n{{Appendix|2=\n----\n}}"
+    new, _, _ = reffix.fix_missing_groups(old)
+    assert (
+        new == "A{{efn|x}}\n{{Appendix|2=\n----\n{{References|group=kleine-letter}}\n}}"
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "A{{efn|x}}\n{{References}}\n{{Notelist}}",
+        'A<ref group="noot">x</ref>\n<references group="noot" />',
+        'A<ref group=noot>x</ref>\n{{References|group="noot"}}',
+        "A{{efn|x}}\n{{Referenties|group=kleine-letter}}",
+        "A<ref>x</ref>\n{{References}}",
+    ],
+)
+def test_groups_with_list_are_untouched(text):
+    assert reffix.fix_missing_groups(text) == (text, [], [])
+
+
+@pytest.mark.parametrize("appendix", ["{{Appendix}}", "{{Appendix|2= }}"])
+def test_empty_appendix_gets_references_and_group(appendix):
+    old = f"A<ref>b</ref>{{{{efn|x}}}}\n{appendix}\n{{{{Commonscat|X}}}}"
+    new, changes, notes = reffix.fix_missing_groups(old)
+
+    assert new == (
+        "A<ref>b</ref>{{efn|x}}\n{{Appendix|2=\n{{References}}\n"
+        "{{References|group=kleine-letter}}\n}}\n{{Commonscat|X}}"
+    )
+    assert changes == ['referentielijst voor groep "kleine-letter" toegevoegd']
+    assert notes == []
+
+
+def test_group_without_any_list_is_reported():
+    old = "A{{efn|x}}"
+    new, changes, notes = reffix.fix_missing_groups(old)
+
+    assert new == old
+    assert changes == []
+    assert "kleine-letter" in notes[0]
+
+
 # --- main -------------------------------------------------------------------
 
 FIXABLE = article(f'<ref name="Sterk">{CITE}</ref>', 'Tekst.<ref name="Sterk"/>')
@@ -967,3 +1288,50 @@ def test_main_fixes_citations(run):
     (edit,) = session.posts("edit")
     assert edit["text"] == "<ref>{{en}} T. ''W''.</ref>"
     assert "omgezet naar gewone bronvermelding" in edit["summary"]
+
+
+def test_main_fixes_numeric_names(run):
+    content = 'Tekst.<ref name="2018">bron</ref> Meer.<ref name="2018"/>'
+    session = run(["Iemand", "-y"], content=content)
+
+    (edit,) = session.posts("edit")
+    assert edit["text"] == 'Tekst.<ref name=":2018">bron</ref> Meer.<ref name=":2018"/>'
+    assert 'ref "2018" hernoemd naar ":2018"' in edit["summary"]
+
+
+# --- bijkomend: Engelse citeersjablonen --------------------------------------
+
+
+def test_rename_cite_templates():
+    old = (
+        "{{Cite web|url=a|titel=b}}{{cite_news |url=c}}{{ Cite book\n|titel=d}}"
+        "{{Cite journal}}{{Cite webcam|x}}{{Citeer web|url=e}}{{cite web|url=f}}"
+    )
+    new, changes = reffix.rename_cite_templates(old)
+
+    assert new == (
+        "{{Citeer web|url=a|titel=b}}{{Citeer nieuws |url=c}}{{Citeer boek\n|titel=d}}"
+        "{{Citeer journal}}{{Cite webcam|x}}{{Citeer web|url=e}}{{Citeer web|url=f}}"
+    )
+    assert changes == [
+        "2x {{Cite web}} hernoemd naar {{Citeer web}}",
+        "1x {{Cite news}} hernoemd naar {{Citeer nieuws}}",
+        "1x {{Cite book}} hernoemd naar {{Citeer boek}}",
+        "1x {{Cite journal}} hernoemd naar {{Citeer journal}}",
+    ]
+
+
+def test_main_cite_rename_alone_is_no_edit(run, capsys):
+    session = run(["Iemand", "-y"], content="A<ref>{{Cite web|url=u|titel=t}}</ref>")
+
+    assert session.posts("edit") == []
+    assert "Geen wijzigingen nodig" in capsys.readouterr().out
+
+
+def test_main_cite_rename_comes_along(run):
+    content = 'A<ref name="1">{{Cite web|url=u|titel=t}}</ref>'
+    session = run(["Iemand", "-y"], content=content)
+
+    (edit,) = session.posts("edit")
+    assert edit["text"] == 'A<ref name=":1">{{Citeer web|url=u|titel=t}}</ref>'
+    assert "{{Cite web}} hernoemd naar {{Citeer web}}" in edit["summary"]
