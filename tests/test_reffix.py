@@ -984,6 +984,208 @@ def test_no_numeric_names():
     assert reffix.fix_numeric_names(old) == (old, [], [])
 
 
+# --- fix_archive_params ----------------------------------------------------
+
+WB = "https://web.archive.org/web/20221115081715/https://a.example/x"
+
+
+@pytest.mark.parametrize(
+    ("old", "expected", "change"),
+    [
+        (
+            f"{{{{Citeer web |url={WB} |titel=T |archiefdatum=2022-11-15}}}}",
+            f"{{{{Citeer web |url=https://a.example/x |archiefurl={WB} |titel=T "
+            "|archiefdatum=2022-11-15}}",
+            "1x archief-url van url naar archiefurl verplaatst",
+        ),
+        (
+            f"{{{{Citeer web|url=https://a.example/x|archiefurl={WB}|titel=T}}}}",
+            f"{{{{Citeer web|url=https://a.example/x|archiefurl={WB}"
+            "|archiefdatum=2022-11-15|titel=T}}",
+            "1x archiefdatum uit archiefurl aangevuld",
+        ),
+        (
+            "{{cite web|url=u|archive-url=https://web.archive.org/web/2019id_/"
+            "a.example/y|archivedate=|titel=T}}",
+            "{{cite web|url=u|archive-url=https://web.archive.org/web/2019id_/"
+            "a.example/y|archivedate=|titel=T}}",
+            None,
+        ),
+        (
+            "{{cite web|url=u|archive-url=https://web.archive.org/web/20190102id_/"
+            "a.example/y|archivedate=|titel=T}}",
+            "{{cite web|url=u|archive-url=https://web.archive.org/web/20190102id_/"
+            "a.example/y|archivedate=2019-01-02|titel=T}}",
+            "1x archiefdatum uit archiefurl aangevuld",
+        ),
+    ],
+)
+def test_archive_params_completed(old, expected, change):
+    new, changes, _ = reffix.fix_archive_params(old)
+
+    assert new == expected
+    assert changes == ([change] if change else [])
+
+
+def test_wayback_parts():
+    assert reffix.wayback_parts(WB) == ("2022-11-15", "https://a.example/x")
+    assert reffix.wayback_parts("https://web.archive.org/web/20190102id_/a.b/c") == (
+        "2019-01-02",
+        "http://a.b/c",
+    )
+    assert reffix.wayback_parts("https://a.example/x") is None
+
+
+@pytest.mark.parametrize(
+    ("text", "note"),
+    [
+        ("{{Citeer web|url=https://a.example/|titel=T|archiefdatum=2020-01-01}}",
+         "Regel 1: archiefdatum zonder archiefurl."),
+        ("{{Citeer web|url=u|titel=T|archiefurl=https://webcitation.org/abc}}",
+         "Regel 1: archiefurl zonder archiefdatum."),
+    ],
+)  # fmt: skip
+def test_archive_params_not_fixable_are_reported(text, note):
+    assert reffix.fix_archive_params(text) == (text, [], [note])
+
+
+def wayback(result):
+    calls = []
+
+    def lookup(url, date):
+        calls.append((url, date))
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    lookup.calls = calls
+    return lookup
+
+
+SNAP = ("https://web.archive.org/web/20230502101010/https://a.example/x", "2023-05-02")
+
+
+@pytest.mark.parametrize(
+    ("old", "lookup_args", "expected", "change"),
+    [
+        (  # archive.today als url, lange vorm met punten
+            "{{Citeer web|url=https://archive.ph/2023.05.01-123456/https://a.example/x"
+            "|titel=T}}",
+            ("https://a.example/x", "2023-05-01"),
+            f"{{{{Citeer web|url=https://a.example/x|archiefurl={SNAP[0]}"
+            "|archiefdatum=2023-05-02|titel=T}}",
+            "1x archive.today vervangen door Wayback Machine",
+        ),
+        (  # archive.today als archiefurl, korte link: url en archiefdatum gebruiken
+            "{{Citeer web|url=https://a.example/x|titel=T"
+            "|archiefurl=https://archive.is/AbC12|archiefdatum=2023-05-01}}",
+            ("https://a.example/x", "2023-05-01"),
+            f"{{{{Citeer web|url=https://a.example/x|titel=T|archiefurl={SNAP[0]}"
+            "|archiefdatum=2023-05-02}}",
+            "1x archive.today vervangen door Wayback Machine",
+        ),
+        (  # lange vorm zonder punten, zonder schema in het origineel
+            "{{Citeer web|url=u|titel=T"
+            "|archive-url=https://archive.today/20230501123456/a.example/x}}",
+            ("http://a.example/x", "2023-05-01"),
+            f"{{{{Citeer web|url=u|titel=T|archive-url={SNAP[0]}"
+            "|archiefdatum=2023-05-02}}",
+            "1x archive.today vervangen door Wayback Machine",
+        ),
+    ],
+)
+def test_archive_today_replaced_by_wayback(old, lookup_args, expected, change):
+    lookup = wayback(SNAP)
+    new, changes, notes = reffix.fix_archive_params(old, lookup_wayback=lookup)
+
+    assert lookup.calls == [lookup_args]
+    assert new == expected
+    assert changes == [change]
+    assert notes == []
+
+
+def test_archive_today_removed_without_wayback():
+    old = (
+        "{{Citeer web|url=https://a.example/x|titel=T"
+        "|archiefurl=https://archive.ph/AbC12|archiefdatum=2023-05-01}}"
+    )
+    new, changes, _ = reffix.fix_archive_params(old, lookup_wayback=wayback(None))
+
+    assert new == "{{Citeer web|url=https://a.example/x|titel=T}}"
+    assert changes == ["1x archive.today-link verwijderd (geen Wayback-kopie)"]
+
+
+def test_archive_today_url_with_other_archive_needs_no_lookup():
+    old = (
+        "{{Citeer web|url=https://archive.ph/2023.05.01-123456/https://a.example/x"
+        f"|titel=T|archiefurl={WB}|archiefdatum=2022-11-15}}}}"
+    )
+    lookup = wayback(SNAP)
+    new, changes, _ = reffix.fix_archive_params(old, lookup_wayback=lookup)
+
+    assert lookup.calls == []
+    assert new.startswith("{{Citeer web|url=https://a.example/x|")
+    assert WB in new
+
+
+@pytest.mark.parametrize(
+    ("old", "lookup", "note"),
+    [
+        ("{{Citeer web|url=https://archive.ph/AbC12|titel=T}}", wayback(SNAP),
+         "Regel 1: korte archive.today-link als url, overgeslagen."),
+        ("{{Citeer web|url=u|titel=T|archiefurl=https://archive.ph/AbC12}}",
+         wayback(reffix.requests.ConnectionError()),
+         "Regel 1: Wayback Machine niet bereikbaar (ConnectionError)."),
+    ],
+)  # fmt: skip
+def test_archive_today_not_fixable(old, lookup, note):
+    assert reffix.fix_archive_params(old, lookup_wayback=lookup) == (old, [], [note])
+
+
+class WaybackResponse:
+    def __init__(self, data):
+        self.data = data
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self.data
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        (
+            {"archived_snapshots": {"closest": {"status": "200", "available": True,
+             "url": "http://web.archive.org/web/20221115081722/https://a.example/x",
+             "timestamp": "20221115081722"}}},
+            ("https://web.archive.org/web/20221115081722/https://a.example/x",
+             "2022-11-15"),
+        ),
+        ({"archived_snapshots": {}}, None),
+        ({"archived_snapshots": {"closest": {"status": "404", "available": True,
+          "url": "http://web.archive.org/web/2022/https://a.example/x"}}}, None),
+    ],
+)  # fmt: skip
+def test_find_wayback(monkeypatch, data, expected):
+    calls = []
+
+    def fake_get(url, params, **kwargs):
+        calls.append(params)
+        return WaybackResponse(data)
+
+    monkeypatch.setattr(reffix.requests, "get", fake_get)
+
+    assert reffix.find_wayback("https://a.example/x", "2022-11-15") == expected
+    assert calls == [{"url": "https://a.example/x", "timestamp": "20221115"}]
+
+
+def test_complete_archive_params_untouched():
+    text = f"{{{{Citeer web|url=u|titel=T|archiefurl={WB}|archiefdatum=2022}}}}"
+    assert reffix.fix_archive_params(text) == (text, [], [])
+
+
 # --- fix_journal_dates -----------------------------------------------------
 
 

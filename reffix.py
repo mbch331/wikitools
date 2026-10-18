@@ -33,6 +33,12 @@
 8. Citeer tijdschrift zonder datum ("vanwege ontbrekende parameter datum"),
    maar met jaar: jaar wordt datum.
 
+9. Citeer web met maar een van archiefurl en archiefdatum: staat de Wayback-url
+   in url, dan wordt die archiefurl en de oorspronkelijke url weer url; een
+   ontbrekende archiefdatum komt uit de Wayback-url. Links naar archive.today
+   (geblokkeerd) worden vervangen door de Wayback-momentopname het dichtst bij
+   die datum, of verwijderd als er geen is.
+
 Bijkomend: als er iets gewijzigd wordt, worden Engelse citeersjablonen
 ({{Cite web}} enz.) meteen hernoemd naar de Nederlandse ({{Citeer web}} enz.).
 Dat alleen is geen reden voor een bewerking.
@@ -770,6 +776,7 @@ ALIASES = {
     "pagina's": ["pagina's", "paginas", "pages"],
     "via": ["via"],
     "archiefurl": ["archiefurl", "archiveurl", "archive-url", "archief-url"],
+    "archiefdatum": ["archiefdatum", "archivedate", "archive-date", "archief-datum"],
 }
 # Parameters die zonder url geen betekenis hebben en stil vervallen
 DROPPED_WITHOUT_URL = {
@@ -1230,6 +1237,176 @@ def fix_citations(
     return str(code), changes, notes
 
 
+# --- Citeer web met maar een van archiefurl en archiefdatum -----------------
+
+WAYBACK = re.compile(r"https?://web\.archive\.org/web/(\d{8,14})[a-z_]*/(.+)", re.I)
+# archive.today en spiegels: geblokkeerd op nl.wikipedia
+ARCHIVE_TODAY = re.compile(
+    r"https?://(?:www\.)?archive\.(?:today|ph|is|li|vn|fo|md)/", re.I
+)
+# Lange vorm: archive.ph/2023.05.01-123456/https://... of archive.ph/20230501.../...
+ARCHIVE_TODAY_LONG = re.compile(
+    ARCHIVE_TODAY.pattern + r"(\d{4})\.?(\d{2})\.?(\d{2})(?:-?\d{6})?/(.+)", re.I
+)
+WAYBACK_AVAILABLE = "https://archive.org/wayback/available"
+
+
+def with_scheme(url: str) -> str:
+    return url if re.match(r"(https?:)?//", url) else f"http://{url}"
+
+
+def wayback_parts(url: str) -> tuple[str, str] | None:
+    """(archiefdatum, oorspronkelijke url) uit een Wayback Machine-url."""
+    match = WAYBACK.fullmatch(url.strip())
+    if not match:
+        return None
+    stamp, original = match.groups()
+    return f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:8]}", with_scheme(original)
+
+
+def archive_today_parts(url: str) -> tuple[str, str] | None:
+    """(datum, oorspronkelijke url) uit een lange archive.today-url."""
+    match = ARCHIVE_TODAY_LONG.fullmatch(url.strip())
+    if not match:
+        return None
+    year, month, day, original = match.groups()
+    return f"{year}-{month}-{day}", with_scheme(original)
+
+
+def find_wayback(url: str, date: str) -> tuple[str, str] | None:
+    """Wayback-momentopname het dichtst bij date (jjjj-mm-dd of leeg).
+
+    Geeft (archiefurl, archiefdatum) terug, of None als er geen is. Bij een
+    netwerkfout volgt een requests.RequestException.
+    """
+    params = {"url": url}
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
+        params["timestamp"] = date.replace("-", "")
+    resp = requests.get(
+        WAYBACK_AVAILABLE, params=params, headers={"User-Agent": USER_AGENT}, timeout=30
+    )
+    resp.raise_for_status()
+    closest = resp.json().get("archived_snapshots", {}).get("closest") or {}
+    if not closest.get("available") or closest.get("status") != "200":
+        return None
+    archive = re.sub(r"^http://", "https://", closest["url"])
+    parts = wayback_parts(archive)
+    return (archive, parts[0]) if parts else None
+
+
+def set_archive_date(template, date: str) -> None:
+    """Vul archiefdatum; een nieuwe komt direct na archiefurl."""
+    if any(template.has(a) for a in ALIASES["archiefdatum"]):
+        set_param(template, "archiefdatum", date)
+    else:
+        name = next(a for a in ALIASES["archiefurl"] if template.has(a))
+        template.add("archiefdatum", date, after=name)
+
+
+def remove_param(template, name: str) -> None:
+    for alias in ALIASES[name]:
+        if template.has(alias):
+            template.remove(alias)
+
+
+def replace_archive_today(
+    template, line: int, lookup: Callable[[str, str], tuple[str, str] | None]
+) -> str | None:
+    """Vervang archive.today in url of archiefurl door de Wayback Machine.
+
+    Geeft "vervangen", "verwijderd" of een melding (begint met "Regel") terug,
+    of None als er geen archive.today-link is.
+    """
+    url, archive = param(template, "url"), param(template, "archiefurl")
+    in_url, in_archive = ARCHIVE_TODAY.match(url), ARCHIVE_TODAY.match(archive)
+    if not in_url and not in_archive:
+        return None
+    parts = archive_today_parts(url if in_url else archive)
+    if in_url and parts is None:
+        return f"Regel {line}: korte archive.today-link als url, overgeslagen."
+    original, date = parts[1] if parts else url, parts[0] if parts else ""
+    date = date or param(template, "archiefdatum")
+
+    need_archive = not archive or in_archive
+    snapshot = None
+    if need_archive:
+        try:
+            snapshot = lookup(original, date)
+        except requests.RequestException as e:
+            return (
+                f"Regel {line}: Wayback Machine niet bereikbaar ({type(e).__name__})."
+            )
+    if in_url:
+        set_param(template, "url", original)
+    if not need_archive:
+        return "vervangen"
+    if snapshot:
+        set_param(template, "archiefurl", snapshot[0])
+        set_archive_date(template, snapshot[1])
+        return "vervangen"
+    remove_param(template, "archiefurl")
+    remove_param(template, "archiefdatum")
+    return "verwijderd"
+
+
+def fix_archive_params(
+    wikitext: str,
+    lookup_wayback: Callable[[str, str], tuple[str, str] | None] = find_wayback,
+) -> tuple[str, list[str], list[str]]:
+    """Herstel archiefurl en archiefdatum in Citeer web.
+
+    - archive.today (geblokkeerd): vervangen door de Wayback-momentopname het
+      dichtst bij de archiefdatum, of verwijderd als die er niet is
+    - maar een van archiefurl en archiefdatum: aanvullen uit een Wayback-url
+
+    Geeft (nieuwe tekst, wijzigingen, meldingen) terug.
+    """
+    code = mwparserfromhell.parse(wikitext)
+    moved, dated, replaced, dropped = 0, 0, 0, 0
+    notes = []
+    for occ in locate(wikitext, code.filter_templates(matches=is_citeer_web)):
+        template = occ.tag
+        result = replace_archive_today(template, occ.line, lookup_wayback)
+        if result == "vervangen":
+            replaced += 1
+        elif result == "verwijderd":
+            dropped += 1
+        elif result:
+            notes.append(result)
+            continue
+
+        archive, date = param(template, "archiefurl"), param(template, "archiefdatum")
+        if bool(archive) == bool(date):
+            continue
+        if date:
+            parts = wayback_parts(param(template, "url"))
+            if parts is None:
+                notes.append(f"Regel {occ.line}: archiefdatum zonder archiefurl.")
+                continue
+            archive = param(template, "url")
+            set_param(template, "url", parts[1])
+            set_param(template, "archiefurl", archive)
+            moved += 1
+        else:
+            parts = wayback_parts(archive)
+            if parts is None:
+                notes.append(f"Regel {occ.line}: archiefurl zonder archiefdatum.")
+                continue
+            set_archive_date(template, parts[0])
+            dated += 1
+
+    changes = []
+    if replaced:
+        changes.append(f"{replaced}x archive.today vervangen door Wayback Machine")
+    if dropped:
+        changes.append(f"{dropped}x archive.today-link verwijderd (geen Wayback-kopie)")
+    if moved:
+        changes.append(f"{moved}x archief-url van url naar archiefurl verplaatst")
+    if dated:
+        changes.append(f"{dated}x archiefdatum uit archiefurl aangevuld")
+    return str(code), changes, notes
+
+
 # --- Citeer tijdschrift zonder datum ----------------------------------------
 
 # Sjabloon:Citeer tijdschrift en de doorverwijzingen ernaartoe (kleine letters)
@@ -1357,7 +1534,7 @@ def build_summary(changes: list[str]) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Los referentiefouten op: numerieke namen, lege refs, tijdschrift zonder datum, geneste refs, groepen zonder lijst, dubbele definities, Citeer web zonder url/titel en refs in de infobox."
+        description="Los referentiefouten op: numerieke namen, lege refs, archiefurl/-datum, tijdschrift zonder datum, geneste refs, groepen zonder lijst, dubbele definities, Citeer web zonder url/titel en refs in de infobox."
     )
     parser.add_argument("page", nargs="?", help="paginanaam (Diggy Dex) of URL")
     parser.add_argument(
@@ -1413,6 +1590,9 @@ def main() -> None:
         )
     except (EOFError, KeyboardInterrupt):
         sys.exit("\nAfgebroken, niets gewijzigd.")
+    new, archive_changes, archive_notes = fix_archive_params(new)
+    changes += archive_changes
+    notes += archive_notes
     new, journal_changes, _ = fix_journal_dates(new)
     changes += journal_changes
     new, infobox_changes, infobox_notes = fix_refs(new)
