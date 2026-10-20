@@ -1537,3 +1537,19 @@ def test_main_cite_rename_comes_along(run):
     (edit,) = session.posts("edit")
     assert edit["text"] == 'A<ref name=":1">{{Citeer web|url=u|titel=t}}</ref>'
     assert "{{Cite web}} hernoemd naar {{Citeer web}}" in edit["summary"]
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["{{Schrijfwedstrijd}}\n" + FIXABLE, FIXABLE + "{{schrijfwedstrijd|2026}}"],
+)
+def test_main_skips_page_with_schrijfwedstrijd(run, capsys, content):
+    session = run(["Iemand", "-y"], content=content)
+
+    assert session.posts("edit") == []
+    assert "Overgeslagen: {{" in capsys.readouterr().out
+
+
+def test_skip_template():
+    assert reffix.skip_template("a {{ Schrijfwedstrijd |x}}") == "Schrijfwedstrijd"
+    assert reffix.skip_template("{{Schrijfwedstrijden}} {{Citeer web}}") is None

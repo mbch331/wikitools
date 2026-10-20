@@ -43,6 +43,8 @@ Bijkomend: als er iets gewijzigd wordt, worden Engelse citeersjablonen
 ({{Cite web}} enz.) meteen hernoemd naar de Nederlandse ({{Citeer web}} enz.).
 Dat alleen is geen reden voor een bewerking.
 
+Pagina's met {{Schrijfwedstrijd}} worden overgeslagen.
+
 De wijziging wordt na bevestiging opgeslagen met het account uit .env
 (WIKI_USER en WIKI_PASS; bij voorkeur een bot-wachtwoord, Speciaal:BotPasswords).
 
@@ -1527,6 +1529,18 @@ def rename_cite_templates(wikitext: str) -> tuple[str, list[str]]:
     return wikitext, changes
 
 
+# Pagina's met deze sjablonen niet bewerken (kleine letters)
+SKIP_TEMPLATES = {"schrijfwedstrijd"}
+
+
+def skip_template(wikitext: str) -> str | None:
+    """Naam van het eerste sjabloon op de pagina waarvoor die overgeslagen wordt."""
+    for template in mwparserfromhell.parse(wikitext).filter_templates():
+        if template_name(template) in SKIP_TEMPLATES:
+            return str(template.name).strip()
+    return None
+
+
 def build_summary(changes: list[str]) -> str:
     summary = SUMMARY_PREFIX + "; ".join(changes)
     return summary if len(summary) <= MAX_SUMMARY else summary[: MAX_SUMMARY - 1] + "…"
@@ -1573,6 +1587,10 @@ def main() -> None:
     except WikiError as e:
         sys.exit(str(e))
     print(f"Pagina: {page.title} ({site})")
+    skip = skip_template(page.text)
+    if skip:
+        print(f"Overgeslagen: {{{{{skip}}}}} staat op de pagina.")
+        return
 
     try:
         new, changes, notes = fix_numeric_names(page.text)
