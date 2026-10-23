@@ -1291,6 +1291,40 @@ def test_refs_without_nested_ref_are_untouched(text):
     assert reffix.fix_nested_refs(text) == (text, [], [])
 
 
+@pytest.mark.parametrize(
+    ("old", "expected"),
+    [
+        (
+            "<ref>[https://nos.nl/a-b-n<ref>{{Citeer web|url=https://nos.nl/a-b-nooit.html"
+            "|titel=T}}</ref>]</ref> x",
+            "<ref>{{Citeer web|url=https://nos.nl/a-b-nooit.html|titel=T}}</ref> x",
+        ),
+        (
+            '<ref name="a"><ref>{{Citeer web|url=u|titel=t}}</ref></ref>',
+            '<ref name="a">{{Citeer web|url=u|titel=t}}</ref>',
+        ),
+        (
+            '<ref>[https://x.nl/<ref name="b">{{Citeer web|url=https://x.nl/y|titel=t}}'
+            "</ref>]</ref>",
+            '<ref name="b">{{Citeer web|url=https://x.nl/y|titel=t}}</ref>',
+        ),
+    ],
+)
+def test_doubled_ref_keeps_inner(old, expected):
+    new, changes, notes = reffix.fix_nested_refs(old)
+
+    assert new == expected
+    assert changes == ["dubbele ref opgeschoond"]
+    assert notes == []
+
+
+def test_ref_with_other_url_is_not_doubled():
+    old = "<ref>[https://ander.nl<ref>{{Citeer web|url=https://x.nl|titel=t}}</ref>]</ref>"
+    new, changes, _ = reffix.fix_nested_refs(old)
+
+    assert changes == ["ref met geneste ref omgezet naar {{#tag:ref}}"]
+
+
 def test_nested_ref_with_braces_in_text_is_reported():
     old = "<ref>a }} b<ref>c</ref></ref>"
     new, changes, notes = reffix.fix_nested_refs(old)

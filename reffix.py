@@ -26,7 +26,9 @@
 
 6. Geneste referenties: een <ref> met daarin een <ref>, {{Sfn}} of {{Efn}}
    werkt niet (en geeft vaak een misleidende melding als bij 5). De buitenste
-   wordt {{Efn|...}} (groep kleine-letter) of {{#tag:ref|...}}.
+   wordt {{Efn|...}} (groep kleine-letter) of {{#tag:ref|...}}. Een dubbele
+   ref (<ref>[url<ref>{{Citeer web|url=url...}}</ref>]</ref>) wordt
+   teruggebracht tot de binnenste.
 
 7. Lege referenties: <ref />, <ref></ref> (zonder naam) worden verwijderd.
 
@@ -481,9 +483,32 @@ def as_template(tag) -> str | None:
     return f"{{{{#tag:ref|{text}{attrs}}}}}"
 
 
+def doubled_ref(tag) -> str | None:
+    """Een dubbele ref: <ref>[url<ref>bron</ref>]</ref>, met daarbuiten alleen
+    (een stuk van) een url die ook in de binnenste staat. Geeft de binnenste
+    ref terug (met de attributen van de buitenste); anders None.
+    """
+    inner = tag.contents.filter(matches=makes_ref)
+    if len(inner) != 1 or not isinstance(inner[0], mwparserfromhell.nodes.Tag):
+        return None
+    inner = inner[0]
+    if is_empty(inner) or (tag.attributes and inner.attributes):
+        return None
+    rest = str(tag.contents).replace(str(inner), "", 1).strip().strip("[]").strip()
+    if rest and not (
+        re.fullmatch(r"https?://\S+", rest) and rest in str(inner.contents)
+    ):
+        return None
+    if tag.attributes:
+        set_contents(tag, inner.contents)
+        return str(tag)
+    return str(inner)
+
+
 def fix_nested_refs(wikitext: str) -> tuple[str, list[str], list[str]]:
     """Zet een <ref> met een geneste referentie om naar een sjabloon.
 
+    Een dubbele ref (zie doubled_ref) wordt teruggebracht tot de binnenste.
     Geeft (nieuwe tekst, wijzigingen, meldingen) terug.
     """
     code = mwparserfromhell.parse(wikitext)
@@ -491,6 +516,11 @@ def fix_nested_refs(wikitext: str) -> tuple[str, list[str], list[str]]:
     for occ in locate(wikitext, code.filter_tags(matches=is_ref)):
         tag = occ.tag
         if is_empty(tag) or not tag.contents.filter(matches=makes_ref):
+            continue
+        replacement = doubled_ref(tag)
+        if replacement is not None:
+            code.replace(tag, replacement)
+            changes.append("dubbele ref opgeschoond")
             continue
         replacement = as_template(tag)
         if replacement is None:
