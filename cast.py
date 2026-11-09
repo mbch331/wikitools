@@ -80,10 +80,10 @@ def parse_html(html: str) -> tuple[List[CastRow], List[Dict[str, bool]]]:
         actor_a = li.find(
             "a", href=re.compile(r"^/name/nm"), attrs={"aria-label": False}
         )
-        role_a = li.find("a", href=re.compile(r"/characters/"))
-
-        if not actor_a or not role_a:
+        if not actor_a:
             continue
+
+        role_a = li.find("a", href=re.compile(r"/characters/"))
 
         # Naam
         name = actor_a.get_text(strip=True) or actor_a.get("aria-label", "").strip()
@@ -94,28 +94,26 @@ def parse_html(html: str) -> tuple[List[CastRow], List[Dict[str, bool]]]:
         href_raw = actor_a.get("href")
         imdb_id = extract_nm(href_raw if isinstance(href_raw, str) else None)
 
-        # Rol
-        role = role_a.get_text(strip=True)
+        # Rol (optioneel)
+        role = role_a.get_text(strip=True) if role_a else ""
 
-        # Alias / flags
+        # Alias / flags: alle spans binnen de li
         alias = ""
         uncredited = False
         voice = False
 
-        role_container = role_a.parent
-        if role_container:
-            for sib in role_container.find_next_siblings():
-                if sib.name != "span":
-                    continue
-                txt = sib.get_text(strip=True)
-                txt_lower = txt.lower()
-                if "uncredited" in txt_lower:
-                    uncredited = True
-                if "voice" in txt_lower:
-                    voice = True
-                m = re.search(r"\(as\s+([^)]+)\)", txt, re.IGNORECASE)
-                if m:
-                    alias = m.group(1)
+        for span in li.find_all("span"):
+            txt = span.get_text(strip=True)
+            if not txt:
+                continue
+            txt_lower = txt.lower()
+            if "uncredited" in txt_lower:
+                uncredited = True
+            if "voice" in txt_lower:
+                voice = True
+            m = re.search(r"\(as\s+([^)]+)\)", txt, re.IGNORECASE)
+            if m:
+                alias = m.group(1)
 
         if not alias:
             alias = name
