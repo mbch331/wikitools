@@ -249,7 +249,7 @@ def process_cite_blocks(
 
     # Zoek naar het begin van een cite-sjabloon
     cite_start = re.compile(
-        r"\{\{\s*Cite(?:er)?\s+(?:web|nieuws|boek|journal|tijdschrift|news|book|magazine)\b",
+        r"\{\{\s*Cite(?:er)?\s+(?:web|nieuws|boek|journal|tijdschrift|news|book|magazine|journal1)\b",
         re.IGNORECASE,
     )
 
