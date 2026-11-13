@@ -125,7 +125,7 @@ def extract_article_metadata(article_url: str) -> dict:
     if author_tag and (content := get_str_attr(author_tag, "content")):
         metadata["auteur"] = remove_prefix(content, "door ")
     else:
-        author_div = soup.find(attrs={"data-content-type": "AUTHOR"})
+        author_div = soup.find(None, attrs={"data-content-type": "AUTHOR"})
         if author_div and (text := author_div.get_text(strip=True)):
             metadata["auteur"] = remove_prefix(text, "door ")
 
