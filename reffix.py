@@ -947,12 +947,12 @@ def clean_title(title: str) -> str:
 
 def title_from_html(page: str) -> str | None:
     soup = BeautifulSoup(page, "html.parser")
-    for attrs in (
-        {"property": "og:title"},
-        {"name": "title"},
-        {"name": "twitter:title"},
+    for key, value in (
+        ("property", "og:title"),
+        ("name", "title"),
+        ("name", "twitter:title"),
     ):
-        tag = soup.find("meta", attrs=attrs)
+        tag = soup.find("meta", attrs={key: value})
         content = tag.get("content") if tag else None
         if isinstance(content, str) and content.strip():
             return clean_title(content)
