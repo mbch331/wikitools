@@ -86,7 +86,9 @@ def parse_html(html: str) -> tuple[List[CastRow], List[Dict[str, bool]]]:
         role_a = li.find("a", href=re.compile(r"/characters/"))
 
         # Naam
-        name = actor_a.get_text(strip=True) or actor_a.get("aria-label", "").strip()
+        aria_raw = actor_a.get("aria-label")
+        aria_label = aria_raw.strip() if isinstance(aria_raw, str) else ""
+        name = actor_a.get_text(strip=True) or aria_label
         if not name:
             continue
 
