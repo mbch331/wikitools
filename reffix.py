@@ -41,6 +41,11 @@
    (geblokkeerd) worden vervangen door de Wayback-momentopname het dichtst bij
    die datum, of verwijderd als er geen is.
 
+10. Ongeldige toegang in citeersjablonen (geldig: registratie, beperkt,
+    abonnement): bekende fouten (beperk -> beperkt) worden verbeterd, een
+    datum gaat naar bezochtdatum (of wordt leeggehaald als die al gevuld
+    is), voor andere waardes wordt gevraagd wat het moet worden.
+
 Bijkomend: als er iets gewijzigd wordt, worden Engelse citeersjablonen
 ({{Cite web}} enz.) meteen hernoemd naar de Nederlandse ({{Citeer web}} enz.).
 Dat alleen is geen reden voor een bewerking.
@@ -809,7 +814,11 @@ ALIASES = {
     "via": ["via"],
     "archiefurl": ["archiefurl", "archiveurl", "archive-url", "archief-url"],
     "archiefdatum": ["archiefdatum", "archivedate", "archive-date", "archief-datum"],
-}
+    "bezochtdatum": [
+        "bezochtdatum", "accessdate", "access-date", "datumbezocht",
+        "datumgeraadpleegd", "raadpleegdatum",
+    ],
+}  # fmt: skip
 # Parameters die zonder url geen betekenis hebben en stil vervallen
 DROPPED_WITHOUT_URL = {
     "archiefdatum", "archivedate", "archive-date", "archief-datum",
@@ -1476,6 +1485,132 @@ def fix_journal_dates(wikitext: str) -> tuple[str, list[str], list[str]]:
     return str(code), changes if fixed else [], []
 
 
+# --- toegang in citeersjablonen ---------------------------------------------
+
+ACCESS_VALUES = ("registratie", "beperkt", "abonnement")
+# Bekende foute waardes en hun verbetering (kleine letters)
+ACCESS_FIXES = {
+    "beperk": "beperkt",
+    "registration": "registratie",
+    "limited": "beperkt",
+    "subscription": "abonnement",
+    "berperkt": "beperkt",
+}
+_MONTH = (
+    r"(?:januari|februari|maart|april|mei|juni|juli|augustus|september|oktober"
+    r"|november|december|january|february|march|may|june|july|august|october"
+    r"|jan|feb|mrt|mar|apr|jun|jul|aug|sept?|okt|oct|nov|dec)\.?"
+)
+DATE = re.compile(
+    r"\d{4}(?:-\d{1,2}(?:-\d{1,2})?)?"  # 2020, 2020-05, 2020-05-01
+    r"|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}"  # 1-5-2020, 01/05/2020
+    rf"|(?:\d{{1,2}}\.?\s+)?{_MONTH}\s+\d{{4}}"  # 1 mei 2020, mei 2020
+    rf"|{_MONTH}\s+\d{{1,2}},?\s+\d{{4}}",  # May 1, 2020
+    re.I,
+)
+
+
+def is_citation_template(node) -> bool:
+    name = template_name(node)
+    return (
+        name.startswith(("citeer ", "cite ")) or name in CITEER_WEB | CITEER_TIJDSCHRIFT
+    )
+
+
+def ask_access(occ: Occurrence, value: str, ask: Callable[[str], str]) -> str | None:
+    """Vraag de nieuwe waarde voor toegang; "" = leeghalen, None = overslaan."""
+    template = occ.tag
+    print()
+    print(
+        f"Ongeldige toegang={value} in {{{{{str(template.name).strip()}}}}}, "
+        f"{occ.where()}"
+    )
+    for name in ("url", "titel"):
+        if value_ := param(template, name):
+            print(f"  {name + ':':<7}{value_}")
+    options = ", ".join(f"{i} = {v}" for i, v in enumerate(ACCESS_VALUES, 1))
+    while True:
+        answer = ask(f"{options}, l = leeghalen, o = overslaan: ").strip().lower()
+        if answer == "o":
+            return None
+        if answer == "l":
+            return ""
+        if answer.isdigit() and 1 <= int(answer) <= len(ACCESS_VALUES):
+            return ACCESS_VALUES[int(answer) - 1]
+        if answer in ACCESS_VALUES:
+            return answer
+        print("Ongeldige keuze.")
+
+
+def fix_access(
+    wikitext: str, ask: Callable[[str], str] | None = None
+) -> tuple[str, list[str], list[str]]:
+    """Herstel ongeldige waardes van toegang in citeersjablonen.
+
+    Bekende fouten worden verbeterd. Een datum gaat naar bezochtdatum als die
+    nog leeg is of ontbreekt, en wordt anders leeggehaald. Voor andere waardes
+    wordt gevraagd (één keer per waarde). Geeft (tekst, wijzigingen,
+    meldingen) terug.
+    """
+    ask = ask or input
+    code = mwparserfromhell.parse(wikitext)
+    answers: dict[str, str | None] = {}
+    fixed, cleared, moved = 0, 0, 0
+    notes = []
+    for occ in locate(wikitext, code.filter_templates(matches=is_citation_template)):
+        template = occ.tag
+        if not template.has("toegang"):
+            continue
+        param_ = template.get("toegang")
+        old = str(param_.value)
+        value = old.strip()
+        key = value.lower()
+        if not value or value in ACCESS_VALUES:
+            continue
+        if key in ACCESS_VALUES:
+            new = key
+        elif key in ACCESS_FIXES:
+            new = ACCESS_FIXES[key]
+        elif DATE.fullmatch(value):
+            if not param(template, "bezochtdatum"):
+                if any(template.has(a) for a in ALIASES["bezochtdatum"]):
+                    set_param(template, "bezochtdatum", value)  # lege vullen
+                else:
+                    # toegang wordt bezochtdatum, op dezelfde plek
+                    param_.name = str(param_.name).replace("toegang", "bezochtdatum")
+                    moved += 1
+                    continue
+                moved += 1
+            else:
+                cleared += 1
+            new = ""
+        else:
+            if key not in answers:
+                answers[key] = ask_access(occ, value, ask)
+            answer = answers[key]
+            if answer is None:
+                notes.append(f"Regel {occ.line}: toegang={value} overgeslagen.")
+                continue
+            new = answer
+            if new:
+                fixed += 1
+            else:
+                cleared += 1
+        if key in ACCESS_VALUES or key in ACCESS_FIXES:
+            fixed += 1
+        leading = old[: len(old) - len(old.lstrip())]
+        param_.value = leading + new + old[len(old.rstrip()) :]
+
+    changes = []
+    if fixed:
+        changes.append(f"{fixed}x ongeldige toegang verbeterd")
+    if moved:
+        changes.append(f"{moved}x datum uit toegang naar bezochtdatum verplaatst")
+    if cleared:
+        changes.append(f"{cleared}x ongeldige toegang leeggehaald")
+    return str(code), changes, notes
+
+
 # --- referenties in de infobox -----------------------------------------------
 
 
@@ -1578,7 +1713,7 @@ def build_summary(changes: list[str]) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Los referentiefouten op: numerieke namen, lege refs, archiefurl/-datum, tijdschrift zonder datum, geneste refs, groepen zonder lijst, dubbele definities, Citeer web zonder url/titel en refs in de infobox."
+        description="Los referentiefouten op: numerieke namen, lege refs, archiefurl/-datum, tijdschrift zonder datum, geneste refs, groepen zonder lijst, dubbele definities, Citeer web zonder url/titel, ongeldige toegang en refs in de infobox."
     )
     parser.add_argument("page", nargs="?", help="paginanaam (Diggy Dex) of URL")
     parser.add_argument(
@@ -1636,6 +1771,7 @@ def main() -> None:
         new, citation_changes, citation_notes = fix_citations(
             new, language_templates=client.language_templates
         )
+        new, access_changes, access_notes = fix_access(new)
     except (EOFError, KeyboardInterrupt):
         sys.exit("\nAfgebroken, niets gewijzigd.")
     new, archive_changes, archive_notes = fix_archive_params(new)
@@ -1644,8 +1780,8 @@ def main() -> None:
     new, journal_changes, _ = fix_journal_dates(new)
     changes += journal_changes
     new, infobox_changes, infobox_notes = fix_refs(new)
-    changes += duplicate_changes + citation_changes + infobox_changes
-    notes += citation_notes + infobox_notes
+    changes += duplicate_changes + citation_changes + access_changes + infobox_changes
+    notes += citation_notes + access_notes + infobox_notes
     if new != page.text:
         new, rename_changes = rename_cite_templates(new)
         changes += rename_changes
