@@ -2,7 +2,7 @@ repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.15.1
     hooks:
-      - id: ruff
+      - id: ruff-check
         args: ["--quiet", "--fix"]
 
   - repo: https://github.com/psf/black
@@ -19,6 +19,8 @@ repos:
           - --ignore-missing-imports
         additional_dependencies:
           - types-requests>=2.32
+          - beautifulsoup4
+          - mwparserfromhell
 
   - repo: local
     hooks:
