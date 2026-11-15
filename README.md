@@ -1,9 +1,60 @@
-# IMDb cast parser voor Wikipedia / Wikidata
+# wikitools
 
-Dit project parseert IMDb-castlijsten en genereert:
+Verzameling scripts voor het bewerken van Wikipedia en Wikidata, in één map met
+één virtualenv.
 
-* CSV-uitvoer
-* Wikipedia-klare tabellen
+| Script | Doel |
+|---|---|
+| `reffix.py` | Referenties in Wikipedia-artikelen opschonen |
+| `cli.py` | Hulpcategorieën / taalcodes in citeersjablonen corrigeren (met `fixer.py`, `date_fixer.py`, `mapping.py`, …) |
+| `cast.py` | IMDb-castlijst omzetten naar CSV (OpenRefine) en een `{{tabel cast}}`-tabel |
+| `scrape_csfd.py` | Gegevens van CSFD scrapen (Playwright) |
+| `sort.py` | Volgorde van statements op een Wikidata-item aanpassen |
+
+## Installatie
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-dev.txt
+playwright install chromium   # alleen nodig voor scrape_csfd.py
+pre-commit install
+```
+
+## Configuratie
+
+Alle scripts lezen `.env` in deze map. Draai de scripts daarom vanuit de hoofdmap.
+
+```
+# Wikipedia-login (reffix.py, cli.py) – naam en wachtwoord uit Special:BotPasswords
+WIKI_USER=...
+WIKI_PASS=...
+
+# Wikidata-login (sort.py); valt terug op WIKI_USER/WIKI_PASS als deze ontbreken
+WIKIDATA_USER=...
+WIKIDATA_PASS=...
+
+TMDB_API_KEY=...
+OMDB_API_KEY=...
+```
+
+## Tests en codekwaliteit
+
+```bash
+pytest            # alle tests, zonder live HTTP-tests
+pytest -m live    # alleen de live CSFD-tests
+pre-commit run --all-files
+```
+
+Pre-commit draait ruff, black, mypy en pytest; Bitbucket Pipelines doet hetzelfde in CI.
+
+## Geschiedenis
+
+Deze repository is ontstaan uit het samenvoegen van de losse repositories
+`reffix`, `hulpcat_fixer` en `imdb_cast`; hun volledige git-geschiedenis is
+behouden.
+
+## cast.py (IMDb-cast)
 
 Het script verwerkt een lokaal opgeslagen IMDb-castpagina (HTML) en genereert:
 
@@ -12,7 +63,7 @@ Het script verwerkt een lokaal opgeslagen IMDb-castpagina (HTML) en genereert:
 
 De volgorde van de cast blijft identiek aan die van IMDb.
 
-## Functionaliteit
+### Functionaliteit
 
 * Extractie van:
 
@@ -36,22 +87,7 @@ De volgorde van de cast blijft identiek aan die van IMDb.
   * geschikt voor OpenRefine
   * geen stem- of nootinformatie (bewuste keuze)
 
-## Vereisten
-
-* Python ≥ 3.10
-* beautifulsoup4
-
-## Installatie
-
-Clone de repository en installeer de afhankelijkheden:
-
-```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-```
-
-## Gebruik
+### Gebruik
 
 Standaard worden zowel CSV- als Wikipedia-uitvoer gegenereerd:
 
@@ -80,38 +116,7 @@ python cast.py \
   --wiki-out cast.wiki
 ```
 
-## Tests
-
-Dit project bevat unit tests voor de naamverwerkingslogica.
-
-Tests uitvoeren:
-
-```bash
-pytest
-```
-
-## Codekwaliteit
-
-Voor consistente codekwaliteit worden de volgende tools gebruikt:
-
-* black – automatische code-opmaak
-* ruff – linting
-* pytest – tests
-
-Deze tools worden lokaal gebruikt via pre-commit en automatisch uitgevoerd in CI.
-
-## Continuous Integration
-
-Dit project gebruikt Bitbucket Pipelines voor continuous integration.
-
-Bij elke commit worden automatisch:
-
-* unit tests uitgevoerd (`pytest`)
-* codekwaliteit gecontroleerd (`ruff`, `black`)
-
-CI-statusbadges zijn niet beschikbaar voor private Bitbucket-repositories.
-
-## Ontwerpkeuzes
+### Ontwerpkeuzes
 
 * De CSV-uitvoer bevat geen stem- of nootinformatie, omdat deze niet geschikt is voor Wikidata-import.
 * Sortering gebeurt via heuristiek, gebaseerd op naamstructuur en hoofdlettergebruik.
@@ -120,4 +125,4 @@ CI-statusbadges zijn niet beschikbaar voor private Bitbucket-repositories.
 ## Licentie
 
 Dit project is bedoeld als hulpmiddel voor bewerking van Wikipedia en Wikidata.
-Er wordt geen officiële relatie met IMDb geclaimd.
+Er wordt geen officiële relatie met IMDb of CSFD geclaimd.

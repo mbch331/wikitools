@@ -10,8 +10,9 @@ from dotenv import load_dotenv
 
 load_dotenv(".env")
 
-USERNAME = os.getenv("WIKI_USER")
-PASSWORD = os.getenv("WIKI_PASS")
+# Eigen bot-wachtwoord voor Wikidata; valt terug op de algemene Wikipedia-login.
+USERNAME = os.getenv("WIKIDATA_USER") or os.getenv("WIKI_USER")
+PASSWORD = os.getenv("WIKIDATA_PASS") or os.getenv("WIKI_PASS")
 
 WIKIDATA_API = "https://www.wikidata.org/w/api.php"
 

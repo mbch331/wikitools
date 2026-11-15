@@ -8,7 +8,7 @@ ignore = ["E501"]  # line length wordt door Black afgehandeld
 
 [tool.ruff]
 target-version = "py312"
-exclude = [".venv/*", "venv/*"]
+exclude = [".venv/*", "venv/*", "tests/*"]
 
 [tool.mypy]
 python_version = "3.12"
@@ -20,3 +20,7 @@ disallow_untyped_defs = false
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+addopts = "-m 'not live'"
+markers = [
+    "live: echte HTTP-requests naar CSFD (gebruik -m live om te activeren)",
+]

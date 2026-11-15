@@ -1,8 +1,37 @@
-.venv/
-venv/
+# Secrets
+.env
+
+# Werkbestanden (invoer/uitvoer van de scripts)
+*.csv
+*.wiki
+*.html
+language_mapping_log.txt
+
+# Byte-compiled / cache
 __pycache__/
-.pytest_cache/
+*.py[cod]
+*$py.class
+
+# Type checking / tooling
 .mypy_cache/
 .ruff_cache/
-*.wiki
-.env
+.pytype/
+.pyright/
+
+# Test / coverage
+.coverage
+htmlcov/
+.pytest_cache/
+
+# Editor / OS
+.vscode/
+.DS_Store
+*~
+Thumbs.db
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+*venv/

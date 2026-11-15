@@ -1,6 +1,6 @@
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.14.14
+    rev: v0.15.1
     hooks:
       - id: ruff-check
         args: ["--fix"]
@@ -25,6 +25,6 @@ repos:
     hooks:
       - id: pytest
         name: Run pytest
-        entry: pytest tests/
+        entry: pytest
         language: system
         pass_filenames: false
