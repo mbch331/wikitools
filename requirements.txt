@@ -1,0 +1,4 @@
+requests
+mwparserfromhell
+python-dotenv
+beautifulsoup4
