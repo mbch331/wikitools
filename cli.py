@@ -278,10 +278,16 @@ def process_cite_blocks(
                 j += 1
 
         block = text[m.start() : j]
+
+        def prompt_with_context(value: str, block: str = block) -> str:
+            print("\n⚠️  Onbekende taalwaarde in bronvermelding:")
+            print(f"   {block}")
+            return prompt_callback(value)
+
         processed_block, changes = process_text(
             block,
             mapping=mapping,
-            prompt_callback=prompt_callback,
+            prompt_callback=prompt_with_context if prompt_callback else None,
             log_file=log_file,
         )
         all_changes.extend(changes)
