@@ -94,6 +94,10 @@ def main() -> None:
         log_file=LOG_FILE,
     )
 
+    # Oldid's die in de datumparameter staan eerst verplaatsen, zodat
+    # process_dates er niet meer over struikelt.
+    new_text, moved_oldid_count = move_oldid_from_date(new_text)
+
     new_text, required_date_changes, optional_date_changes = process_dates(
         new_text, prompt_callback=date_prompt_callback
     )
@@ -103,7 +107,11 @@ def main() -> None:
     new_text, oldid_count = strip_bronvermelding_oldid(new_text)
 
     real_changes = (
-        lang_changes or commons_changes or required_date_changes or oldid_count
+        lang_changes
+        or commons_changes
+        or required_date_changes
+        or oldid_count
+        or moved_oldid_count
     )
 
     if not real_changes:
@@ -134,6 +142,9 @@ def main() -> None:
         print("\n--- COMMONSCAT-WIJZIGINGEN ---")
         for cc in commons_changes:
             print(f"  {{{{{cc.old}}}}} → {{{{{cc.new}}}}} ({cc.count}×)")
+
+    if moved_oldid_count:
+        print(f"\n--- OLDID UIT DATUM VERPLAATST ({moved_oldid_count}×) ---")
 
     if oldid_count:
         print(f"\n--- BRONVERMELDING OLDID VERWIJDERD ({oldid_count}×) ---")
@@ -295,6 +306,132 @@ def process_cite_blocks(
         i = j
 
     return "".join(result), all_changes
+
+
+BRONVERMELDING_START = re.compile(
+    r"\{\{\s*Bronvermelding[ _]anderstalige[ _]Wikipedia\s*\|", re.IGNORECASE
+)
+
+
+def _looks_like_oldid(value: str) -> bool:
+    """Een oldid is een puur getal dat geen geldige yyyymmdd-datum is."""
+    v = value.strip()
+    if not v.isdigit() or len(v) < 6:
+        return False
+    if len(v) == 8:
+        from datetime import datetime
+
+        try:
+            datetime.strptime(v, "%Y%m%d")
+            return False  # geldige datum, laten staan
+        except ValueError:
+            pass
+    return True
+
+
+def _split_params(inner: str) -> list[str]:
+    """Splits sjablooninhoud op '|' op het hoogste niveau (niet binnen {{ }} of [[ ]])."""
+    parts, buf, depth, i = [], [], 0, 0
+    while i < len(inner):
+        two = inner[i : i + 2]
+        if two in ("{{", "[["):
+            depth += 1
+            buf.append(two)
+            i += 2
+        elif two in ("}}", "]]"):
+            depth -= 1
+            buf.append(two)
+            i += 2
+        elif inner[i] == "|" and depth == 0:
+            parts.append("".join(buf))
+            buf = []
+            i += 1
+        else:
+            buf.append(inner[i])
+            i += 1
+    parts.append("".join(buf))
+    return parts
+
+
+def move_oldid_from_date(text: str) -> tuple[str, int]:
+    """Verplaats een oldid die in de datumparameter staat naar oldid=.
+
+    Ondersteunt zowel |datum=270948841 als positioneel |de|Titel|270948841.
+    Een bestaande lege of 'oldid=...' placeholder wordt ingevuld.
+    """
+    result: list[str] = []
+    count = 0
+    i = 0
+    while True:
+        m = BRONVERMELDING_START.search(text, i)
+        if not m:
+            result.append(text[i:])
+            break
+        result.append(text[i : m.start()])
+
+        # Einde van het sjabloon zoeken via accolades tellen
+        depth, j = 0, m.start()
+        while j < len(text):
+            if text[j : j + 2] == "{{":
+                depth += 1
+                j += 2
+            elif text[j : j + 2] == "}}":
+                depth -= 1
+                j += 2
+                if depth == 0:
+                    break
+            else:
+                j += 1
+        block = text[m.start() : j]
+        i = j
+
+        parts = _split_params(block[2:-2])  # zonder {{ en }}
+        name, params = parts[0], parts[1:]
+
+        oldid_idx = None
+        date_idx = None
+        positional = 0
+        for idx, p in enumerate(params):
+            if "=" in p:
+                key, _, val = p.partition("=")
+                key = key.strip().lower()
+                if key == "oldid":
+                    oldid_idx = idx
+                elif key == "datum" and _looks_like_oldid(val):
+                    date_idx = idx
+            else:
+                positional += 1
+                if positional == 3 and _looks_like_oldid(p):
+                    date_idx = idx
+
+        if date_idx is None:
+            result.append(block)
+            continue
+
+        if oldid_idx is not None:
+            existing = params[oldid_idx].partition("=")[2].strip()
+            if existing not in ("", "..."):
+                result.append(block)  # al een echte oldid, niet aankomen
+                continue
+
+        p = params[date_idx]
+        value = (p.partition("=")[2] if "=" in p else p).strip()
+
+        if oldid_idx is not None:
+            params[oldid_idx] = "oldid=" + value
+            del params[date_idx]
+        elif "=" in p or positional == 3:
+            # Laatste positionele (of named) parameter: direct vervangen
+            params[date_idx] = "oldid=" + value
+        else:
+            # Er volgen nog positionele parameters: lege plek laten staan
+            params[date_idx] = ""
+            params.append("oldid=" + value)
+
+        result.append("{{" + "|".join([name] + params) + "}}")
+        count += 1
+
+    return "".join(result), count
 
 
 def strip_bronvermelding_oldid(text: str) -> tuple[str, int]:
