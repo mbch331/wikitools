@@ -149,3 +149,101 @@ def test_commons_replaced_without_other_changes(
     mock_wiki_client.save_page.assert_not_called()
     # Controleer dat de tekst wél is verwerkt via de diff-output
     # (indirecte check: geen exception betekent dat rename_commons werd aangeroepen)
+
+
+@pytest.fixture
+def known_languages(monkeypatch):
+    import cli
+
+    monkeypatch.setattr(cli, "wikipedia_exists", lambda c: c in {"en", "de", "fr"})
+
+
+def test_move_language_into_cite_example(known_languages):
+    from cli import move_language_into_cite
+
+    text = (
+        "{{en}}{{Citeer web |url=https://codebots.com/x |archiefurl = "
+        "https://web.archive.org/web/20240920002737/https://codebots.com/x "
+        "| archiefdatum =2024-09-20 |titel=What are the 3 types of AI? |auteur= "
+        "|uitgever= |datum=2017-10-24 |bezochtdatum=}}"
+    )
+    expected = (
+        "{{Citeer web |url=https://codebots.com/x |archiefurl = "
+        "https://web.archive.org/web/20240920002737/https://codebots.com/x "
+        "| archiefdatum =2024-09-20 |titel=What are the 3 types of AI? |auteur= "
+        "|uitgever= |datum=2017-10-24 |bezochtdatum=|taal=en}}"
+    )
+    assert move_language_into_cite(text) == (expected, 1)
+
+
+@pytest.mark.parametrize(
+    "text, expected, count",
+    [
+        # Engels sjabloon, spatie ertussen, in een ref
+        (
+            "<ref>{{de}} {{Cite news|title=T}}</ref>",
+            "<ref>{{Cite news|title=T|taal=de}}</ref>",
+            1,
+        ),
+        # lege taal= wordt ingevuld
+        ("{{fr}}{{Citeer web|taal=|titel=T}}", "{{Citeer web|taal=fr|titel=T}}", 1),
+        # zelfde taal al aanwezig: los sjabloon vervalt
+        (
+            "{{en}}{{Citeer web|titel=T|language=EN}}",
+            "{{Citeer web|titel=T|language=EN}}",
+            1,
+        ),
+        # andere taal: niets doen
+        (
+            "{{en}}{{Citeer web|titel=T|taal=de}}",
+            "{{en}}{{Citeer web|titel=T|taal=de}}",
+            0,
+        ),
+        # meerregelig: taal voor de afsluitende witruimte
+        ("{{en}}{{Citeer web\n|titel=T\n}}", "{{Citeer web\n|titel=T|taal=en\n}}", 1),
+        # genest sjabloon in de bron
+        (
+            "{{en}}{{Citeer web|titel={{lang|x}}}}",
+            "{{Citeer web|titel={{lang|x}}|taal=en}}",
+            1,
+        ),
+        # geen taalcode / niet direct voor citeersjabloon / hoofdletters (vlag)
+        ("{{xyz}}{{Citeer web|titel=T}}", "{{xyz}}{{Citeer web|titel=T}}", 0),
+        (
+            "{{en}} tekst {{Citeer web|titel=T}}",
+            "{{en}} tekst {{Citeer web|titel=T}}",
+            0,
+        ),
+        ("{{DE}}{{Citeer web|titel=T}}", "{{DE}}{{Citeer web|titel=T}}", 0),
+    ],
+)
+def test_move_language_into_cite(known_languages, text, expected, count):
+    from cli import move_language_into_cite
+
+    assert move_language_into_cite(text) == (expected, count)
+
+
+@pytest.mark.parametrize(
+    "answer, expected",
+    [
+        ("en", "{{Citeer web|titel=T|taal=en}}"),
+        ("de", "{{Citeer web|titel=T|taal=de}}"),
+        ("fr", "{{Citeer web|titel=T|taal=fr}}"),
+        (None, "{{en}}{{Citeer web|titel=T|taal=de}}"),
+    ],
+)
+def test_move_language_into_cite_conflict_asks(known_languages, answer, expected):
+    from cli import move_language_into_cite
+
+    asked = []
+
+    def ask(block, template_code, param_code):
+        asked.append((block, template_code, param_code))
+        return answer
+
+    text = "{{en}}{{Citeer web|titel=T|taal=de}}"
+    assert move_language_into_cite(text, ask_language=ask) == (
+        expected,
+        0 if answer is None else 1,
+    )
+    assert asked == [(text, "en", "de")]

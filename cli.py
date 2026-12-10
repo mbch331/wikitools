@@ -5,12 +5,14 @@ import difflib
 import re
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Callable
 from urllib.parse import unquote
 
 from dotenv import load_dotenv
 
 from date_fixer import process_dates
 from fixer import process_text
+from lang_validator import wikipedia_exists
 from mapping import LanguageMapping
 from wiki_client import WikiClient
 
@@ -87,6 +89,19 @@ def main() -> None:
             "   Voer correcte datum in (yyyymmdd, of leeg om over te slaan): "
         ).strip()
 
+    def ask_language(block: str, template_code: str, param_code: str) -> str | None:
+        print("\n⚠️  Taalsjabloon en taal= in bronvermelding verschillen:")
+        print(f"   {block}")
+        answer = input(
+            f"   Welke taal klopt? [1] {template_code}  [2] {param_code}  "
+            "(of andere code, leeg om over te slaan): "
+        ).strip()
+        if answer == "1":
+            return template_code
+        if answer == "2":
+            return param_code
+        return answer or None
+
     new_text, lang_changes = process_cite_blocks(
         old_text,
         mapping=mapping,
@@ -118,6 +133,10 @@ def main() -> None:
         print("✅ Geen wijzigingen nodig.")
         return
 
+    # Bijzaken: alleen meegenomen als er al iets anders gewijzigd wordt
+    new_text, moved_lang_count = move_language_into_cite(
+        new_text, ask_language=ask_language
+    )
     new_text, template_changes = rename_cite_templates(new_text)
 
     # Rapportage
@@ -132,6 +151,9 @@ def main() -> None:
         print("\n--- DATUMWIJZIGINGEN ---")
         for dc in all_date_changes:
             print(f"  {dc.old} → {dc.new}")
+
+    if moved_lang_count:
+        print(f"\n--- TAALSJABLOON NAAR TAAL= VERPLAATST ({moved_lang_count}×) ---")
 
     if template_changes:
         print("\n--- SJABLOONWIJZIGINGEN ---")
@@ -306,6 +328,96 @@ def process_cite_blocks(
         i = j
 
     return "".join(result), all_changes
+
+
+LANG_BEFORE_CITE = re.compile(
+    r"\{\{\s*(?P<code>[a-z]{2,3})\s*\}\}\s*(?=\{\{\s*Cite(?:er)?[ _])",
+    re.IGNORECASE,
+)
+LANG_PARAM = re.compile(
+    r"\|\s*(?:taal|language|lang)\s*=\s*(?P<value>[^|}]*?)\s*(?=\||\}\}$)"
+)
+
+
+def _template_end(text: str, start: int) -> int:
+    """Positie direct na de }} die het sjabloon op start afsluit (-1 als die ontbreekt)."""
+    depth, j = 0, start
+    while j < len(text):
+        if text[j : j + 2] == "{{":
+            depth += 1
+            j += 2
+        elif text[j : j + 2] == "}}":
+            depth -= 1
+            j += 2
+            if depth == 0:
+                return j
+        else:
+            j += 1
+    return -1
+
+
+def move_language_into_cite(
+    text: str,
+    ask_language: Callable[[str, str, str], str | None] | None = None,
+) -> tuple[str, int]:
+    """Verplaats {{en}}{{Citeer web|...}} naar {{Citeer web|...|taal=en}}.
+
+    Een lege taal= wordt ingevuld. Staat er al dezelfde taal in het
+    citeersjabloon, dan vervalt alleen het losse taalsjabloon. Staat er een
+    andere taal, dan bepaalt ask_language(bron, sjabloontaal, parametertaal)
+    welke taal het wordt (None = overslaan); zonder ask_language blijft alles
+    staan.
+    """
+    result: list[str] = []
+    count = 0
+    i = 0
+    while True:
+        m = LANG_BEFORE_CITE.search(text, i)
+        if not m:
+            result.append(text[i:])
+            break
+        code = m.group("code")
+        end = _template_end(text, m.end())
+        if not code.islower() or end < 0 or not wikipedia_exists(code):
+            result.append(text[i : m.end()])
+            i = m.end()
+            continue
+
+        cite = text[m.end() : end]
+        existing = list(LANG_PARAM.finditer(cite))
+        filled = [e for e in existing if e.group("value")]
+        if filled:
+            conflicting = [e for e in filled if e.group("value").lower() != code]
+            if not conflicting:
+                new_cite = cite
+            else:
+                chosen = (
+                    ask_language(text[m.start() : end], code, conflicting[0]["value"])
+                    if ask_language
+                    else None
+                )
+                if not chosen:
+                    result.append(text[i:end])  # overslaan: niet aankomen
+                    i = end
+                    continue
+                new_cite = cite
+                for e in reversed(filled):  # achteraan beginnen: posities kloppen
+                    a, b = e.span("value")
+                    new_cite = new_cite[:a] + chosen + new_cite[b:]
+        elif existing:
+            pos = existing[0].start("value")
+            new_cite = cite[:pos] + code + cite[pos:]
+        else:
+            body = cite[:-2]
+            stripped = body.rstrip()
+            new_cite = stripped + "|taal=" + code + body[len(stripped) :] + "}}"
+
+        result.append(text[i : m.start()])
+        result.append(new_cite)
+        count += 1
+        i = end
+
+    return "".join(result), count
 
 
 BRONVERMELDING_START = re.compile(
