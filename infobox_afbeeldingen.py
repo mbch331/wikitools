@@ -12,7 +12,8 @@ Er wordt niets op de wiki bewerkt.
 
 Werkwijze:
   1. infobox_afbeeldingen.py      maakt infobox_afbeeldingen.csv
-  2. vul in de CSV de kolom type in met P18, P154 of P6802
+  2. vul in de CSV de kolom type in met Video, Foto, Logo of Overig
+     (of het P-nummer: P10, P18, P154, P6802)
   3. infobox_afbeeldingen.py -q   maakt daarvan quickstatements.txt
 
 Benodigd: pip install requests mwparserfromhell
@@ -42,8 +43,8 @@ USER_AGENT = (
 MAX_POGINGEN = 6
 CSV_BESTAND = "infobox_afbeeldingen.csv"
 QS_BESTAND = "quickstatements.txt"
-# afbeelding, logo, gerelateerde afbeelding
-GELDIGE_TYPES = ("P10", "P18", "P154", "P6802")
+# Toegestaan in de kolom type: deze namen (hoofdletterongevoelig) of het P-nummer.
+TYPES = {"video": "P10", "foto": "P18", "logo": "P154", "overig": "P6802"}
 
 INFOBOX_RE = re.compile(r"^(infobox|taxobox|zijbalk)", re.IGNORECASE)
 # {{Infobox generiek}} plaatst een pagina ook in de categorie op grond van deze
@@ -204,19 +205,21 @@ def maak_quickstatements(invoer: str, uitvoer: str) -> int:
         print(f"{invoer} mist kolom wikidata, type of image", file=sys.stderr)
         return 1
 
+    verwacht = ", ".join(f"{naam.capitalize()}/{p}" for naam, p in TYPES.items())
     regels: list[str] = []
     problemen: list[str] = []
     for nummer, rij in enumerate(rijen, start=2):
-        item, soort, image = rij["wikidata"], rij["type"].upper(), rij["image"]
+        item, soort, image = rij["wikidata"], rij["type"], rij["image"]
         if not (item and soort and image):
             continue
-        if soort not in GELDIGE_TYPES:
+        eigenschap = TYPES.get(soort.lower(), soort.upper())
+        if eigenschap not in TYPES.values():
             problemen.append(
                 f"rij {nummer} ({rij.get('pagina', item)}): ongeldig type "
-                f"{rij['type']!r}, verwacht {', '.join(GELDIGE_TYPES)}"
+                f"{soort!r}, verwacht {verwacht}"
             )
             continue
-        regels.append(f'{item}\t{soort}\t"{bestandsnaam(image)}"\n')
+        regels.append(f'{item}\t{eigenschap}\t"{bestandsnaam(image)}"\n')
 
     Path(uitvoer).write_text("".join(regels), encoding="utf-8")
     print(f"Klaar: {uitvoer}, {len(regels)} van {len(rijen)} rijen", file=sys.stderr)
