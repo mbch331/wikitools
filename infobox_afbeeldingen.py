@@ -44,7 +44,14 @@ MAX_POGINGEN = 6
 CSV_BESTAND = "infobox_afbeeldingen.csv"
 QS_BESTAND = "quickstatements.txt"
 # Toegestaan in de kolom type: deze namen (hoofdletterongevoelig) of het P-nummer.
-TYPES = {"video": "P10", "foto": "P18", "logo": "P154", "overig": "P6802"}
+TYPES = {
+    "video": "P10",
+    "foto": "P18",
+    "logo": "P154",
+    "chem": "P117",
+    "graf": "P1442",
+    "overig": "P6802",
+}
 
 INFOBOX_RE = re.compile(r"^(infobox|taxobox|zijbalk)", re.IGNORECASE)
 # {{Infobox generiek}} plaatst een pagina ook in de categorie op grond van deze

@@ -25,6 +25,7 @@ TEMPLATE_MAPPING = {
     "Cite book": "Citeer boek",
     "Cite journal": "Citeer journal",
     "Cite magazine": "Citeer tijdschrift",
+    "Cite thesis": "Citeer thesis",
 }
 
 
@@ -121,12 +122,15 @@ def main() -> None:
 
     new_text, oldid_count = strip_bronvermelding_oldid(new_text)
 
+    new_text, sandbox_count = remove_sandbox_header(new_text)
+
     real_changes = (
         lang_changes
         or commons_changes
         or required_date_changes
         or oldid_count
         or moved_oldid_count
+        or sandbox_count
     )
 
     if not real_changes:
@@ -170,6 +174,9 @@ def main() -> None:
 
     if oldid_count:
         print(f"\n--- BRONVERMELDING OLDID VERWIJDERD ({oldid_count}×) ---")
+
+    if sandbox_count:
+        print(f"\n--- HOOFDING GEBRUIKERSKLADBLOK VERWIJDERD ({sandbox_count}×) ---")
 
     print("\n--- DIFF ---")
 
@@ -282,7 +289,7 @@ def process_cite_blocks(
 
     # Zoek naar het begin van een cite-sjabloon
     cite_start = re.compile(
-        r"\{\{\s*Cite(?:er)?\s+(?:web|nieuws|boek|journal|tijdschrift|news|book|magazine|journal1)\b",
+        r"\{\{\s*Cite(?:er)?\s+(?:web|nieuws|boek|journal|tijdschrift|news|book|magazine|journal1|thesis)\b",
         re.IGNORECASE,
     )
 
@@ -556,6 +563,36 @@ def strip_bronvermelding_oldid(text: str) -> tuple[str, int]:
         lambda m: m.group(1).rstrip("|").rstrip() + m.group(2), text
     )
     return new_text, n
+
+
+_SANDBOX_HEADER = (
+    r"\{\{\s*(?:(?:Sjabloon|Template)\s*:\s*)?"
+    r"Hoofding[ _]+gebruikerskladblok\s*(?:\|[^{}]*)?\}\}"
+)
+SANDBOX_HEADER = re.compile(_SANDBOX_HEADER, re.IGNORECASE)
+SANDBOX_HEADER_BLOCK = re.compile(
+    rf"(?P<before>\n*)(?P<headers>{_SANDBOX_HEADER}(?:\s*{_SANDBOX_HEADER})*)"
+    r"(?P<after>(?:[ \t]*\n)*)",
+    re.IGNORECASE,
+)
+
+
+def remove_sandbox_header(text: str) -> tuple[str, int]:
+    """Verwijder {{Hoofding gebruikerskladblok}} en de regeleindes die overblijven.
+
+    Aan het begin of eind van de pagina vervallen alle aangrenzende regeleindes;
+    ertussenin blijft de grootste van de twee witruimtes (ervoor/erna) staan.
+    """
+    count = 0
+
+    def replacer(m: re.Match) -> str:
+        nonlocal count
+        count += len(SANDBOX_HEADER.findall(m.group("headers")))
+        if m.start() == 0 or m.end() == len(text):
+            return ""
+        return "\n" * max(m.group("before").count("\n"), m.group("after").count("\n"))
+
+    return SANDBOX_HEADER_BLOCK.sub(replacer, text), count
 
 
 if __name__ == "__main__":
