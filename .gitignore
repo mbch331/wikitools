@@ -2,3 +2,6 @@ quickstatements.txt
 language_mapping_log.txt
 __pycache__
 .env
+*.csv
+snippet.html
+cast.wiki
