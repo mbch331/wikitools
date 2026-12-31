@@ -1,0 +1,23 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  # Bewust niet gegroepeerd: een falende hook houdt de andere dan niet tegen
+  - package-ecosystem: pre-commit
+    directory: /
+    schedule:
+      interval: monthly
+    ignore:
+      # additional_dependencies van mypy: niet vastgepind, pip pakt zelf de nieuwste
+      - dependency-name: types-requests
+      - dependency-name: beautifulsoup4
+      - dependency-name: mwparserfromhell
+
+  # Geen pip: requirements*.txt heeft alleen ondergrenzen (>=) of geen versie.
+  # Dependabot zou dan enkel die ondergrenzen ophogen.
