@@ -247,3 +247,46 @@ def test_move_language_into_cite_conflict_asks(known_languages, answer, expected
         0 if answer is None else 1,
     )
     assert asked == [(text, "en", "de")]
+
+
+SANDBOX_HEADER = "{{Hoofding gebruikerskladblok}}"
+SANDBOX_COMMENT = "<!-- Start hieronder je kladartikel -->"
+
+
+@pytest.mark.parametrize(
+    "text, expected, headers, comments",
+    [
+        # sjabloon met comment, zonder comment, en alleen de comment
+        (f"{SANDBOX_HEADER}\n{SANDBOX_COMMENT}\n'''T'''", "'''T'''", 1, 1),
+        (f"{SANDBOX_HEADER}\n'''T'''", "'''T'''", 1, 0),
+        (f"{SANDBOX_COMMENT}\n'''T'''", "'''T'''", 0, 1),
+        # volgorde, dubbele sjablonen en alleen het blok op de pagina
+        (f"{SANDBOX_COMMENT}\n{SANDBOX_HEADER}\nT", "T", 1, 1),
+        (f"{SANDBOX_HEADER}\n{SANDBOX_HEADER}\n{SANDBOX_COMMENT}\nT", "T", 2, 1),
+        (f"{SANDBOX_HEADER}\n{SANDBOX_COMMENT}", "", 1, 1),
+        # midden in de pagina blijft de grootste witruimte staan
+        (f"A\n\n{SANDBOX_HEADER}\n{SANDBOX_COMMENT}\nB", "A\n\nB", 1, 1),
+        (f"A\n{SANDBOX_COMMENT}\n\nB", "A\n\nB", 0, 1),
+        # andere comments blijven staan
+        (f"{SANDBOX_HEADER}\n<!-- anders -->\nT", "<!-- anders -->\nT", 1, 0),
+        ("<!-- anders -->\nT", "<!-- anders -->\nT", 0, 0),
+    ],
+)
+def test_remove_sandbox_header(text, expected, headers, comments):
+    from cli import remove_sandbox_header
+
+    assert remove_sandbox_header(text) == (expected, headers, comments)
+
+
+def test_cli_saves_when_only_sandbox_comment(monkeypatch, wiki_credentials):
+    from cli import main
+
+    client = MagicMock()
+    client.get_page.return_value = f"{SANDBOX_COMMENT}\n'''T'''"
+    monkeypatch.setattr("cli.WikiClient", lambda *a, **kw: client)
+    monkeypatch.setattr("builtins.input", lambda prompt: "j")
+    monkeypatch.setattr("sys.argv", ["cli.py", "DummyPage"])
+
+    main()
+
+    assert client.save_page.call_args.args == ("DummyPage", "'''T'''")

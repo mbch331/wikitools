@@ -122,7 +122,7 @@ def main() -> None:
 
     new_text, oldid_count = strip_bronvermelding_oldid(new_text)
 
-    new_text, sandbox_count = remove_sandbox_header(new_text)
+    new_text, sandbox_count, sandbox_comment_count = remove_sandbox_header(new_text)
 
     real_changes = (
         lang_changes
@@ -131,6 +131,7 @@ def main() -> None:
         or oldid_count
         or moved_oldid_count
         or sandbox_count
+        or sandbox_comment_count
     )
 
     if not real_changes:
@@ -177,6 +178,9 @@ def main() -> None:
 
     if sandbox_count:
         print(f"\n--- HOOFDING GEBRUIKERSKLADBLOK VERWIJDERD ({sandbox_count}×) ---")
+
+    if sandbox_comment_count:
+        print(f"\n--- KLADBLOKCOMMENT VERWIJDERD ({sandbox_comment_count}×) ---")
 
     print("\n--- DIFF ---")
 
@@ -569,30 +573,39 @@ _SANDBOX_HEADER = (
     r"\{\{\s*(?:(?:Sjabloon|Template)\s*:\s*)?"
     r"Hoofding[ _]+gebruikerskladblok\s*(?:\|[^{}]*)?\}\}"
 )
+_SANDBOX_COMMENT = r"<!--\s*Start hieronder je kladartikel\s*-->"
+_SANDBOX_PART = rf"(?:{_SANDBOX_HEADER}|{_SANDBOX_COMMENT})"
 SANDBOX_HEADER = re.compile(_SANDBOX_HEADER, re.IGNORECASE)
-SANDBOX_HEADER_BLOCK = re.compile(
-    rf"(?P<before>\n*)(?P<headers>{_SANDBOX_HEADER}(?:\s*{_SANDBOX_HEADER})*)"
+SANDBOX_COMMENT = re.compile(_SANDBOX_COMMENT, re.IGNORECASE)
+SANDBOX_BLOCK = re.compile(
+    rf"(?P<before>\n*)(?P<parts>{_SANDBOX_PART}(?:\s*{_SANDBOX_PART})*)"
     r"(?P<after>(?:[ \t]*\n)*)",
     re.IGNORECASE,
 )
 
 
-def remove_sandbox_header(text: str) -> tuple[str, int]:
-    """Verwijder {{Hoofding gebruikerskladblok}} en de regeleindes die overblijven.
+def remove_sandbox_header(text: str) -> tuple[str, int, int]:
+    """Verwijder {{Hoofding gebruikerskladblok}} en de bijbehorende comment.
+
+    De standaardcomment "Start hieronder je kladartikel" vervalt ook als het
+    sjabloon er niet (meer) staat. Geeft de nieuwe tekst, het aantal sjablonen
+    en het aantal comments terug.
 
     Aan het begin of eind van de pagina vervallen alle aangrenzende regeleindes;
     ertussenin blijft de grootste van de twee witruimtes (ervoor/erna) staan.
     """
-    count = 0
+    header_count = 0
+    comment_count = 0
 
     def replacer(m: re.Match) -> str:
-        nonlocal count
-        count += len(SANDBOX_HEADER.findall(m.group("headers")))
+        nonlocal header_count, comment_count
+        header_count += len(SANDBOX_HEADER.findall(m.group("parts")))
+        comment_count += len(SANDBOX_COMMENT.findall(m.group("parts")))
         if m.start() == 0 or m.end() == len(text):
             return ""
         return "\n" * max(m.group("before").count("\n"), m.group("after").count("\n"))
 
-    return SANDBOX_HEADER_BLOCK.sub(replacer, text), count
+    return SANDBOX_BLOCK.sub(replacer, text), header_count, comment_count
 
 
 if __name__ == "__main__":
