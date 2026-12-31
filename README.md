@@ -46,7 +46,7 @@ pytest -m live    # alleen de live CSFD-tests
 pre-commit run --all-files
 ```
 
-Pre-commit draait ruff, black, mypy en pytest; Bitbucket Pipelines doet hetzelfde in CI.
+Pre-commit draait ruff, black, mypy en pytest; GitHub Actions doet hetzelfde in CI.
 
 ## Geschiedenis
 
